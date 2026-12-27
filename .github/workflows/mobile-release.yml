@@ -14,16 +14,36 @@ on:
         description: '是否发布/追加到当前仓库 Releases（保留已有其他平台包，同名覆盖更新）'
         type: boolean
         default: true
-      build_android:
-        description: '构建 Android 独立 APK（arm64-v8a / armeabi-v7a / universal）'
+      build_android_arm64:
+        description: '构建 Android arm64-v8a APK（现代主流手机，推荐）'
         type: boolean
-        default: true
-      build_windows:
-        description: '构建 Windows 桌面端'
+        default: false
+      build_android_armv7:
+        description: '构建 Android armeabi-v7a APK（32 位老旧手机 / 机顶盒）'
         type: boolean
-        default: true
-      build_macos:
-        description: '构建 macOS 桌面端'
+        default: false
+      build_android_universal:
+        description: '构建 Android Universal 通用 APK'
+        type: boolean
+        default: false
+      build_android_tv:
+        description: '构建 Android TV 专用 APK（智能电视 / 电视盒子）'
+        type: boolean
+        default: false
+      build_windows_exe:
+        description: '构建 Windows 安装程序（EXE）'
+        type: boolean
+        default: false
+      build_windows_zip:
+        description: '构建 Windows 绿色免安装版（ZIP）'
+        type: boolean
+        default: false
+      build_macos_dmg:
+        description: '构建 macOS 安装镜像（DMG）'
+        type: boolean
+        default: false
+      build_macos_zip:
+        description: '构建 macOS 压缩包（ZIP）'
         type: boolean
         default: false
       macos_runner:
@@ -35,6 +55,10 @@ on:
         default: macos-latest
       build_ios:
         description: '构建 iOS 未签名 IPA'
+        type: boolean
+        default: false
+      build_ohos:
+        description: '构建鸿蒙 OHOS HAP/APP（需仓库 Variable ENABLE_OHOS=true 且构建机在线）'
         type: boolean
         default: false
 
@@ -56,10 +80,19 @@ jobs:
       is_tag_push: ${{ steps.meta.outputs.is_tag_push }}
       publish_release: ${{ steps.meta.outputs.publish_release }}
       build_android: ${{ steps.meta.outputs.build_android }}
+      build_android_arm64: ${{ steps.meta.outputs.build_android_arm64 }}
+      build_android_armv7: ${{ steps.meta.outputs.build_android_armv7 }}
+      build_android_universal: ${{ steps.meta.outputs.build_android_universal }}
+      build_android_tv: ${{ steps.meta.outputs.build_android_tv }}
       build_windows: ${{ steps.meta.outputs.build_windows }}
+      build_windows_exe: ${{ steps.meta.outputs.build_windows_exe }}
+      build_windows_zip: ${{ steps.meta.outputs.build_windows_zip }}
       build_macos: ${{ steps.meta.outputs.build_macos }}
+      build_macos_dmg: ${{ steps.meta.outputs.build_macos_dmg }}
+      build_macos_zip: ${{ steps.meta.outputs.build_macos_zip }}
       macos_runner: ${{ steps.meta.outputs.macos_runner }}
       build_ios: ${{ steps.meta.outputs.build_ios }}
+      build_ohos: ${{ steps.meta.outputs.build_ohos }}
     steps:
       - name: Checkout pubspec.yaml
         uses: actions/checkout@v4
@@ -83,41 +116,82 @@ jobs:
             fi
             IS_TAG="false"
             PUB="${{ github.event.inputs.publish_release }}"
-            B_AND="${{ github.event.inputs.build_android }}"
-            B_WIN="${{ github.event.inputs.build_windows }}"
-            B_MAC="${{ github.event.inputs.build_macos }}"
+            B_AND_ARM64="${{ github.event.inputs.build_android_arm64 }}"
+            B_AND_ARMV7="${{ github.event.inputs.build_android_armv7 }}"
+            B_AND_UNI="${{ github.event.inputs.build_android_universal }}"
+            B_AND_TV="${{ github.event.inputs.build_android_tv }}"
+            B_WIN_EXE="${{ github.event.inputs.build_windows_exe }}"
+            B_WIN_ZIP="${{ github.event.inputs.build_windows_zip }}"
+            B_MAC_DMG="${{ github.event.inputs.build_macos_dmg }}"
+            B_MAC_ZIP="${{ github.event.inputs.build_macos_zip }}"
             MAC_RUNNER="${{ github.event.inputs.macos_runner }}"
             B_IOS="${{ github.event.inputs.build_ios }}"
+            B_OHOS="${{ github.event.inputs.build_ohos }}"
           else
             TAG="${GITHUB_REF_NAME}"
             IS_TAG="true"
             PUB="true"
-            B_AND="true"
-            B_WIN="true"
-            B_MAC="true"
+            B_AND_ARM64="true"
+            B_AND_ARMV7="true"
+            B_AND_UNI="true"
+            B_AND_TV="true"
+            B_WIN_EXE="true"
+            B_WIN_ZIP="true"
+            B_MAC_DMG="true"
+            B_MAC_ZIP="true"
             MAC_RUNNER=""
             B_IOS="false"
+            B_OHOS="false"
+          fi
+          B_AND="false"
+          if [ "$B_AND_ARM64" = "true" ] || [ "$B_AND_ARMV7" = "true" ] || [ "$B_AND_UNI" = "true" ] || [ "$B_AND_TV" = "true" ]; then
+            B_AND="true"
+          fi
+          B_WIN="false"
+          if [ "$B_WIN_EXE" = "true" ] || [ "$B_WIN_ZIP" = "true" ]; then
+            B_WIN="true"
+          fi
+          B_MAC="false"
+          if [ "$B_MAC_DMG" = "true" ] || [ "$B_MAC_ZIP" = "true" ]; then
+            B_MAC="true"
+          fi
+          if [ "$B_AND" = "false" ] && [ "$B_WIN" = "false" ] && [ "$B_MAC" = "false" ] && [ "$B_IOS" != "true" ] && [ "$B_OHOS" != "true" ]; then
+            echo "::warning::未勾选任何构建目标（Android / Windows / macOS / iOS / OHOS），本次仅完成元数据解析。"
+          fi
+          if [ "$B_OHOS" = "true" ] && [ "${{ vars.ENABLE_OHOS }}" != "true" ]; then
+            echo "::warning::已勾选 build_ohos=true，但仓库变量 ENABLE_OHOS != true，鸿蒙构建任务将被跳过。"
           fi
           MAC_RUNNER="${MAC_RUNNER:-${{ vars.MACOS_RUNNER_LABEL || 'macos-latest' }}}"
           IS_PRE="false"
           if [[ "$TAG" == *-* ]]; then
             IS_PRE="true"
           fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
-          echo "is_tag_push=${IS_TAG}" >> "$GITHUB_OUTPUT"
-          echo "publish_release=${PUB}" >> "$GITHUB_OUTPUT"
-          echo "build_android=${B_AND}" >> "$GITHUB_OUTPUT"
-          echo "build_windows=${B_WIN}" >> "$GITHUB_OUTPUT"
-          echo "build_macos=${B_MAC}" >> "$GITHUB_OUTPUT"
-          echo "macos_runner=${MAC_RUNNER}" >> "$GITHUB_OUTPUT"
-          echo "build_ios=${B_IOS}" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=${TAG}"
+            echo "prerelease=${IS_PRE}"
+            echo "is_tag_push=${IS_TAG}"
+            echo "publish_release=${PUB}"
+            echo "build_android=${B_AND}"
+            echo "build_android_arm64=${B_AND_ARM64}"
+            echo "build_android_armv7=${B_AND_ARMV7}"
+            echo "build_android_universal=${B_AND_UNI}"
+            echo "build_android_tv=${B_AND_TV}"
+            echo "build_windows=${B_WIN}"
+            echo "build_windows_exe=${B_WIN_EXE}"
+            echo "build_windows_zip=${B_WIN_ZIP}"
+            echo "build_macos=${B_MAC}"
+            echo "build_macos_dmg=${B_MAC_DMG}"
+            echo "build_macos_zip=${B_MAC_ZIP}"
+            echo "macos_runner=${MAC_RUNNER}"
+            echo "build_ios=${B_IOS}"
+            echo "build_ohos=${B_OHOS}"
+          } >> "$GITHUB_OUTPUT"
           BASE_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/' || true)
           TAG_CORE=$(printf '%s' "$TAG" | sed -E 's/^v//; s/\+.*$//')
           if [ -n "$BASE_VER" ] && [ -n "$TAG_CORE" ] && [ "$TAG_CORE" != "$BASE_VER" ]; then
             echo "::warning::构建标签版本前缀 (${TAG_CORE}) 与 pubspec.yaml 基线 (${BASE_VER}) 不一致！常规小版本/自构建请尽量保持 '+' 前版本号不变，仅递增 '+' 后的构建号。"
           fi
-          echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}, MacRunner=${MAC_RUNNER}"
+          echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}, Android=(arm64:${B_AND_ARM64},armv7:${B_AND_ARMV7},uni:${B_AND_UNI},tv:${B_AND_TV}), Win=(exe:${B_WIN_EXE},zip:${B_WIN_ZIP}), Mac=(dmg:${B_MAC_DMG},zip:${B_MAC_ZIP},runner:${MAC_RUNNER}), iOS=${B_IOS}, OHOS=${B_OHOS}"
 
   # =========================================================================
   # 1. Android 端稳定编译（正式统一签名 + 独立裸 APK，严禁打包为压缩包）
@@ -193,42 +267,75 @@ jobs:
           echo "✅ 已加载正式 Release 签名密钥，已开启 REQUIRE_RELEASE_SIGNING=true 强校验"
 
       - name: Build Split ABI APKs (Release)
-        run: flutter build apk --split-per-abi --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
+        if: ${{ needs.prepare.outputs.build_android_arm64 == 'true' || needs.prepare.outputs.build_android_armv7 == 'true' }}
+        shell: bash
+        run: |
+          PLATFORMS=()
+          if [ "${{ needs.prepare.outputs.build_android_armv7 }}" = "true" ]; then
+            PLATFORMS+=("android-arm")
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_arm64 }}" = "true" ]; then
+            PLATFORMS+=("android-arm64")
+          fi
+          TARGET_ARG=$(IFS=,; echo "${PLATFORMS[*]}")
+          echo "Building split-per-abi for: ${TARGET_ARG}"
+          flutter build apk --split-per-abi --target-platform "${TARGET_ARG}" --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
 
       - name: Build Universal APK (Release)
+        if: ${{ needs.prepare.outputs.build_android_universal == 'true' }}
         run: flutter build apk --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
 
       - name: Preserve Mobile Universal APK before TV Build
+        if: ${{ needs.prepare.outputs.build_android_universal == 'true' }}
         shell: bash
         run: |
           mkdir -p dist-android-universal
           cp build/app/outputs/flutter-apk/app-release.apk "dist-android-universal/MoHai-universal-${{ needs.prepare.outputs.tag }}.apk"
 
       - name: Build Android TV Universal APK (Release)
+        if: ${{ needs.prepare.outputs.build_android_tv == 'true' }}
         run: flutter build apk --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }} --android-project-arg tv=true
 
       - name: Verify APK Signature & Rename Direct APKs
         shell: bash
         run: |
           TAG="${{ needs.prepare.outputs.tag }}"
-          mkdir -p dist-android-arm64 dist-android-armv7 dist-android-tv dist-android-meta
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk"
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
-          cp build/app/outputs/flutter-apk/app-release.apk "dist-android-tv/MoHai-TV-universal-${TAG}.apk"
+          mkdir -p dist-android-meta
+          APKS=()
+          if [ "${{ needs.prepare.outputs.build_android_arm64 }}" = "true" ]; then
+            mkdir -p dist-android-arm64
+            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk"
+            APKS+=("dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk")
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_armv7 }}" = "true" ]; then
+            mkdir -p dist-android-armv7
+            cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
+            APKS+=("dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk")
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_universal }}" = "true" ]; then
+            APKS+=("dist-android-universal/MoHai-universal-${TAG}.apk")
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_tv }}" = "true" ]; then
+            mkdir -p dist-android-tv
+            cp build/app/outputs/flutter-apk/app-release.apk "dist-android-tv/MoHai-TV-universal-${TAG}.apk"
+            APKS+=("dist-android-tv/MoHai-TV-universal-${TAG}.apk")
+          fi
 
           APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk" | tee dist-android-meta/android-signing-info.txt
-            "$APKSIGNER" verify "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
-            "$APKSIGNER" verify "dist-android-universal/MoHai-universal-${TAG}.apk"
-            "$APKSIGNER" verify "dist-android-tv/MoHai-TV-universal-${TAG}.apk"
+          if [ -n "$APKSIGNER" ] && [ "${#APKS[@]}" -gt 0 ]; then
+            FIRST_APK="${APKS[0]}"
+            "$APKSIGNER" verify --print-certs "$FIRST_APK" | tee dist-android-meta/android-signing-info.txt
+            for apk in "${APKS[@]:1}"; do
+              "$APKSIGNER" verify "$apk"
+            done
             SHA256_CERT=$(grep -i "certificate SHA-256 digest" dist-android-meta/android-signing-info.txt | head -n 1 | awk -F': ' '{print $2}')
             echo "${SHA256_CERT}" > dist-android-meta/android-signing-sha256.txt
             echo "✅ 签名校验通过，证书 SHA-256: ${SHA256_CERT}"
           fi
-          ls -lh dist-android-arm64 dist-android-armv7 dist-android-universal dist-android-tv
+          ls -lh "${APKS[@]}"
 
       - name: Upload Android arm64-v8a APK Artifact
+        if: ${{ needs.prepare.outputs.build_android_arm64 == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: MoHaiYunJi-Android-arm64-v8a
@@ -237,6 +344,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Android armeabi-v7a APK Artifact
+        if: ${{ needs.prepare.outputs.build_android_armv7 == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: MoHaiYunJi-Android-armeabi-v7a
@@ -245,6 +353,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Android Universal APK Artifact
+        if: ${{ needs.prepare.outputs.build_android_universal == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: MoHaiYunJi-Android-universal
@@ -253,6 +362,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Android TV Universal APK Artifact
+        if: ${{ needs.prepare.outputs.build_android_tv == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: MoHaiYunJi-Android-tv
@@ -359,13 +469,17 @@ jobs:
             echo "::error::未找到编译生成的 .app 产物"
             exit 1
           fi
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/MoHai-macOS-${TAG}.zip"
-          DMG_STAGE="dist-macos-dmg-stage"
-          rm -rf "$DMG_STAGE" && mkdir -p "$DMG_STAGE"
-          cp -R "$APP_PATH" "$DMG_STAGE/"
-          ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create -volname "MoHai ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-macos/MoHai-macOS-${TAG}.dmg"
-          rm -rf "$DMG_STAGE"
+          if [ "${{ needs.prepare.outputs.build_macos_zip }}" = "true" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/MoHai-macOS-${TAG}.zip"
+          fi
+          if [ "${{ needs.prepare.outputs.build_macos_dmg }}" = "true" ]; then
+            DMG_STAGE="dist-macos-dmg-stage"
+            rm -rf "$DMG_STAGE" && mkdir -p "$DMG_STAGE"
+            cp -R "$APP_PATH" "$DMG_STAGE/"
+            ln -s /Applications "$DMG_STAGE/Applications"
+            hdiutil create -volname "MoHai ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-macos/MoHai-macOS-${TAG}.dmg"
+            rm -rf "$DMG_STAGE"
+          fi
           ls -lh dist-macos
 
       - name: Upload macOS Artifacts
@@ -413,13 +527,17 @@ jobs:
             echo "::error::未找到编译生成的 .app 产物"
             exit 1
           fi
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/MoHai-macOS-${TAG}.zip"
-          DMG_STAGE="dist-macos-dmg-stage"
-          rm -rf "$DMG_STAGE" && mkdir -p "$DMG_STAGE"
-          cp -R "$APP_PATH" "$DMG_STAGE/"
-          ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create -volname "MoHai ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-macos/MoHai-macOS-${TAG}.dmg"
-          rm -rf "$DMG_STAGE"
+          if [ "${{ needs.prepare.outputs.build_macos_zip }}" = "true" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/MoHai-macOS-${TAG}.zip"
+          fi
+          if [ "${{ needs.prepare.outputs.build_macos_dmg }}" = "true" ]; then
+            DMG_STAGE="dist-macos-dmg-stage"
+            rm -rf "$DMG_STAGE" && mkdir -p "$DMG_STAGE"
+            cp -R "$APP_PATH" "$DMG_STAGE/"
+            ln -s /Applications "$DMG_STAGE/Applications"
+            hdiutil create -volname "MoHai ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-macos/MoHai-macOS-${TAG}.dmg"
+            rm -rf "$DMG_STAGE"
+          fi
           ls -lh dist-macos
 
       - name: Upload macOS Artifacts
@@ -496,30 +614,36 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ needs.prepare.outputs.tag }}"
+          $bExe = "${{ needs.prepare.outputs.build_windows_exe }}"
+          $bZip = "${{ needs.prepare.outputs.build_windows_zip }}"
           $cleanVer = ($tag -replace '^v', '' -split '-')[0]
           if ($cleanVer -notmatch '^\d+\.\d+\.\d+') { $cleanVer = "1.0.0" }
           $outDir = Join-Path "${{ github.workspace }}" "dist-windows"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "$outDir\MoHai-x64-$tag.zip" -Force
+          if ($bZip -eq "true") {
+            Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "$outDir\MoHai-x64-$tag.zip" -Force
+          }
 
-          $isccCandidates = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
-            "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
-          )
-          $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) {
-            choco install innosetup -y --no-progress
+          if ($bExe -eq "true") {
+            $isccCandidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+            )
             $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $iscc) {
+              choco install innosetup -y --no-progress
+              $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            }
+            if (-not $iscc) {
+              Write-Error "未找到 Inno Setup 编译器 (ISCC.exe)"
+              exit 1
+            }
+            & $iscc "/DMyAppVersion=$cleanVer" "/O$outDir" "/FMoHai-x64-$tag" "windows\installer.iss"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          if (-not $iscc) {
-            Write-Error "未找到 Inno Setup 编译器 (ISCC.exe)"
-            exit 1
-          }
-          & $iscc "/DMyAppVersion=$cleanVer" "/O$outDir" "/FMoHai-x64-$tag" "windows\installer.iss"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem $outDir
 
       - name: Upload Windows Artifacts
@@ -535,7 +659,7 @@ jobs:
   build-ohos:
     name: Build HarmonyOS (OHOS)
     needs: [prepare]
-    if: ${{ vars.ENABLE_OHOS == 'true' }}
+    if: ${{ needs.prepare.outputs.build_ohos == 'true' && vars.ENABLE_OHOS == 'true' }}
     runs-on: ${{ vars.OHOS_RUNNER_LABEL || 'self-hosted' }}
     timeout-minutes: 45
     steps:

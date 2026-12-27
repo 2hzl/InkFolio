@@ -326,9 +326,15 @@ class DslSourceProjectionService {
       for (final p in resourcePacks)
         if (p.id.trim().isNotEmpty && p.title.trim().isNotEmpty) p.id.trim(): p.title.trim(),
     };
+    const excludedKinds = {'danmaku_api', 'danmaku_rule'};
     for (final tk in toolkitSources) {
+      final lowerKind = tk.kind.trim().toLowerCase();
+      final isDanmakuOnly = excludedKinds.contains(lowerKind) ||
+          (tk.roles.isNotEmpty &&
+              tk.roles.every((r) => r.trim().toLowerCase() == 'danmaku-provider'));
       if (!tk.enabled ||
           tk.isAppContributed ||
+          isDanmakuOnly ||
           tk.effectiveDomain == UnifiedSourceDomain.audio ||
           tk.effectiveDomain == UnifiedSourceDomain.audiobook ||
           tk.effectiveDomain == UnifiedSourceDomain.novel ||

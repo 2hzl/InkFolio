@@ -246,8 +246,13 @@ class DslToolkitHostActions {
     final name = '${form['name'] ?? ''}'.trim();
 
     try {
-      final pkg = await DslAppRepository.resolveAppById('toolkit-tvbox-live-hub');
-      if (pkg != null && pkg.pipelines.containsKey('importSubscription')) {
+      final isCatvodUrl = !isLive && SubscriptionUrlClassifier.guessKindFromUrl(url) == 'tvbox_cat';
+      final targetAppId = isCatvodUrl ? 'toolkit-catvod-host' : 'toolkit-tvbox-live-hub';
+      final pkg = await DslAppRepository.resolveAppById(targetAppId);
+      final importPipeline = pkg == null
+          ? 'importSubscription'
+          : DslCoreRuntimeAliases.resolvePipelineName(pkg, targetAppId, 'importSubscription');
+      if (pkg != null && pkg.pipelines.containsKey(importPipeline)) {
         final exec = DslIsolateExecutor(
           dio: AppHttpClient.instance.directDio,
           appResolver: DslAppRepository.resolveAppById,
@@ -255,7 +260,7 @@ class DslToolkitHostActions {
         );
         final out = (await exec.execute(
           pkg,
-          'importSubscription',
+          importPipeline,
           {'params': {'url': url, 'customName': name, 'isLiveOnly': isLive}, 'state': const {}, 'route': const {}},
           bypassCache: true,
         )).data;
@@ -278,7 +283,7 @@ class DslToolkitHostActions {
           if (pickedUrl.isEmpty) return false;
           final sub = (await exec.execute(
             pkg,
-            'importSubscription',
+            importPipeline,
             {'params': {'url': pickedUrl, 'customName': name, 'isLiveOnly': false}, 'state': const {}, 'route': const {}},
             bypassCache: true,
           )).data;
