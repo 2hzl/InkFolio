@@ -20,6 +20,7 @@
 -keep class com.deepcloud.app.deepcloud_mobile.java.** { *; }
 -dontwarn org.mozilla.javascript.**
 -keep class org.jsoup.** { *; }
+-dontwarn org.jspecify.annotations.**
 -keep class com.example.hikerview.** { *; }
 -keep class com.lxj.xpopup.** { *; }
 -keep class com.android.dx.** { *; }
