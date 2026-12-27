@@ -52,14 +52,14 @@ class InstallActionResult {
   const InstallActionResult(this.status, this.message);
 }
 
-/// 应用内更新检查与 GitHub 镜像加速流式下载服务（Mowen559/seacloud）
+/// 应用内更新检查与 GitHub 镜像加速流式下载服务（Mowen559/InkFolio）
 class AppUpdateService {
   static final AppUpdateService instance = AppUpdateService._internal();
   factory AppUpdateService() => instance;
   AppUpdateService._internal();
 
   static const String repoOwner = 'Mowen559';
-  static const String repoName = 'seacloud';
+  static const String repoName = 'InkFolio';
   static const MethodChannel _updaterChannel = MethodChannel('deepcloud/updater');
 
   late final Dio _dio = _createDio();
@@ -149,6 +149,14 @@ class AppUpdateService {
     return (release, channel);
   }
 
+  static String _appendCacheBuster(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) return url;
+    final params = Map<String, String>.from(uri.queryParameters);
+    params['_ts'] = DateTime.now().millisecondsSinceEpoch.toString();
+    return uri.replace(queryParameters: params).toString();
+  }
+
   Future<AppReleaseInfo> _enrichWithChecksums(
     Dio client,
     AppReleaseInfo release,
@@ -157,13 +165,17 @@ class AppUpdateService {
     final checksumAsset = release.checksumsAsset;
     if (checksumAsset == null) return release;
     try {
-      final url = ReleaseMirror.applyMirror(checksumAsset.downloadUrl, mirror);
+      final url = _appendCacheBuster(ReleaseMirror.applyMirror(checksumAsset.downloadUrl, mirror));
       final res = await client.get<String>(
         url,
         options: Options(
           responseType: ResponseType.plain,
           sendTimeout: const Duration(seconds: 6),
           receiveTimeout: const Duration(seconds: 8),
+          headers: const {
+            'Cache-Control': 'no-cache, no-store',
+            'Pragma': 'no-cache',
+          },
         ),
       );
       final manifest = ReleaseChecksumsManifest.parse(res.data ?? '');
@@ -186,7 +198,11 @@ class AppUpdateService {
       options: Options(
         sendTimeout: const Duration(seconds: 7),
         receiveTimeout: const Duration(seconds: 8),
-        headers: const {'Accept': 'application/vnd.github+json'},
+        headers: const {
+          'Accept': 'application/vnd.github+json',
+          'Cache-Control': 'no-cache, no-store',
+          'Pragma': 'no-cache',
+        },
       ),
     );
     final data = res.data;
@@ -212,9 +228,11 @@ class AppUpdateService {
   }
 
   Future<AppReleaseInfo?> _fetchViaMirrorHtml(Dio client, String mirrorPrefix) async {
-    final latestUrl = ReleaseMirror.applyMirror(
-      'https://github.com/$repoOwner/$repoName/releases/latest',
-      mirrorPrefix,
+    final latestUrl = _appendCacheBuster(
+      ReleaseMirror.applyMirror(
+        'https://github.com/$repoOwner/$repoName/releases/latest',
+        mirrorPrefix,
+      ),
     );
     final latestRes = await client.get<String>(
       latestUrl,
@@ -223,14 +241,20 @@ class AppUpdateService {
         sendTimeout: const Duration(seconds: 8),
         receiveTimeout: const Duration(seconds: 10),
         followRedirects: true,
+        headers: const {
+          'Cache-Control': 'no-cache, no-store',
+          'Pragma': 'no-cache',
+        },
       ),
     );
     final tag = extractTagFromReleaseResponse(latestRes.realUri.toString(), latestRes.data ?? '');
     if (tag == null || tag.isEmpty) return null;
 
-    final assetsUrl = ReleaseMirror.applyMirror(
-      'https://github.com/$repoOwner/$repoName/releases/expanded_assets/$tag',
-      mirrorPrefix,
+    final assetsUrl = _appendCacheBuster(
+      ReleaseMirror.applyMirror(
+        'https://github.com/$repoOwner/$repoName/releases/expanded_assets/$tag',
+        mirrorPrefix,
+      ),
     );
     final assetsRes = await client.get<String>(
       assetsUrl,
@@ -238,6 +262,10 @@ class AppUpdateService {
         responseType: ResponseType.plain,
         sendTimeout: const Duration(seconds: 8),
         receiveTimeout: const Duration(seconds: 10),
+        headers: const {
+          'Cache-Control': 'no-cache, no-store',
+          'Pragma': 'no-cache',
+        },
       ),
     );
     final partitioned = _partitionChecksumsAsset(parseExpandedAssetsHtml(assetsRes.data ?? '', tag));

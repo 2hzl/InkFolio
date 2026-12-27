@@ -145,8 +145,8 @@ class ReleaseMirror {
   }) async {
     final norm = normalizePrefix(preset.prefix);
     final probeUrl = norm.isEmpty
-        ? 'https://github.com/Mowen559/seacloud/releases/latest'
-        : '${norm}https://github.com/Mowen559/seacloud/releases/latest';
+        ? 'https://github.com/Mowen559/InkFolio/releases/latest'
+        : '${norm}https://github.com/Mowen559/InkFolio/releases/latest';
     final sw = Stopwatch()..start();
     try {
       final res = await dio.head<void>(
@@ -155,6 +155,10 @@ class ReleaseMirror {
           sendTimeout: timeout,
           receiveTimeout: timeout,
           followRedirects: true,
+          headers: const {
+            'Cache-Control': 'no-cache, no-store',
+            'Pragma': 'no-cache',
+          },
           validateStatus: (code) => code != null && code < 500,
         ),
       );

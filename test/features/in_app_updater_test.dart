@@ -160,15 +160,15 @@ void main() {
 
   test('parseExpandedAssetsHtml 从镜像网页资产片段解析全部 5 平台安装包', () {
     const sampleHtml = '''
-      <a href="/Mowen559/seacloud/releases/download/v1.0.7/seacloud-windows-x64-v1.0.7.zip">win</a>
+      <a href="/Mowen559/InkFolio/releases/download/v1.0.7/seacloud-windows-x64-v1.0.7.zip">win</a>
       <span>35.4 MB</span>
-      <a href="/Mowen559/seacloud/releases/download/v1.0.7/seacloud-macos-arm64-v1.0.7.dmg">mac</a>
+      <a href="/Mowen559/InkFolio/releases/download/v1.0.7/seacloud-macos-arm64-v1.0.7.dmg">mac</a>
       <span>42.1 MB</span>
-      <a href="/Mowen559/seacloud/releases/download/v1.0.7/seacloud-ios-v1.0.7.ipa">ios</a>
+      <a href="/Mowen559/InkFolio/releases/download/v1.0.7/seacloud-ios-v1.0.7.ipa">ios</a>
       <span>38.0 MB</span>
-      <a href="/Mowen559/seacloud/releases/download/v1.0.7/seacloud-android-v1.0.7.apk">apk</a>
+      <a href="/Mowen559/InkFolio/releases/download/v1.0.7/seacloud-android-v1.0.7.apk">apk</a>
       <span>51.2 MB</span>
-      <a href="/Mowen559/seacloud/releases/download/v1.0.7/seacloud-harmony-v1.0.7.hap">hap</a>
+      <a href="/Mowen559/InkFolio/releases/download/v1.0.7/seacloud-harmony-v1.0.7.hap">hap</a>
       <span>29.6 MB</span>
     ''';
 
@@ -333,6 +333,43 @@ void main() {
 
     await tester.pump(const Duration(seconds: 11));
   });
+
+  test('AppUpdateService 与 ReleaseMirror 指向 InkFolio 并附带防缓存请求头', () async {
+    expect(AppUpdateService.repoOwner, 'Mowen559');
+    expect(AppUpdateService.repoName, 'InkFolio');
+
+    RequestOptions? captured;
+    final mockDio = Dio()
+      ..httpClientAdapter = _FakeHeadAdapter((opts) {
+        captured = opts;
+      });
+    final res = await ReleaseMirror.probeMirror(
+      mockDio,
+      ReleaseMirror.presets.last,
+    );
+    expect(res.ok, isTrue);
+    expect(captured?.uri.toString(), 'https://github.com/Mowen559/InkFolio/releases/latest');
+    expect(captured?.headers['Cache-Control'], 'no-cache, no-store');
+    expect(captured?.headers['Pragma'], 'no-cache');
+  });
+}
+
+class _FakeHeadAdapter implements HttpClientAdapter {
+  final void Function(RequestOptions options) onRequest;
+  _FakeHeadAdapter(this.onRequest);
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    onRequest(options);
+    return ResponseBody.fromString('', 200);
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _FakeStreamAdapter implements HttpClientAdapter {
