@@ -86,7 +86,7 @@ void main() {
   });
 
   test('ReleaseChecksumsManifest 解析与 downloadAsset SHA-256 校验阻断及旧包清理', () async {
-    final payload = Uint8List.fromList(List<int>.generate(32 * 1024, (i) => i % 251));
+    final payload = Uint8List.fromList([0x4D, 0x5A, ...List<int>.generate(32 * 1024 - 2, (i) => i % 251)]);
     final expectedSha = sha256.convert(payload).toString();
     final manifest = ReleaseChecksumsManifest.parse(
       '# tag=v1.1.0\n# pubspec_version=1.1.0+8037\n# build_number=8037\n$expectedSha  MoHai-x64-v1.1.0.exe\n',
@@ -185,7 +185,7 @@ void main() {
   });
 
   test('AppUpdateService.downloadAsset 支持镜像流式下载、进度汇报与取消清理', () async {
-    final payload = Uint8List.fromList(List<int>.generate(64 * 1024, (i) => i % 251));
+    final payload = Uint8List.fromList([0x50, 0x4B, 0x03, 0x04, ...List<int>.generate(64 * 1024 - 4, (i) => i % 251)]);
     String? requestedUrl;
     final mockDio = Dio()
       ..httpClientAdapter = _FakeStreamAdapter(
@@ -345,7 +345,7 @@ void main() {
       });
     final res = await ReleaseMirror.probeMirror(
       mockDio,
-      ReleaseMirror.presets.last,
+      ReleaseMirror.presets.firstWhere((p) => p.id == 'direct'),
     );
     expect(res.ok, isTrue);
     expect(captured?.uri.toString(), 'https://github.com/Mowen559/InkFolio/releases/latest');
@@ -355,7 +355,7 @@ void main() {
 
   test('downloadAsset 首选镜像失败时自动切换可用节点，且默认镜像为 ghproxy.net', () async {
     expect(ReleaseMirror.defaultMirrorPrefix, 'https://ghproxy.net/');
-    final payload = Uint8List.fromList(List<int>.generate(4 * 1024, (i) => i % 251));
+    final payload = Uint8List.fromList([0x4D, 0x5A, ...List<int>.generate(4 * 1024 - 2, (i) => i % 251)]);
     final attempted = <String>[];
     final mockDio = Dio()
       ..httpClientAdapter = _FailFirstAdapter(
@@ -393,6 +393,80 @@ void main() {
       '墨海云笈\n- 应用安装名：墨海云笈',
     );
   });
+
+  test('downloadAsset 拦截 3KB 伪造 HTML 页面并自动换线拉取真实 APK（且移除 ghps.cc）', () async {
+    expect(ReleaseMirror.presets.any((p) => p.prefix.contains('ghps.cc')), isFalse);
+    final realApk = Uint8List.fromList([0x50, 0x4B, 0x03, 0x04, ...List<int>.filled(8192, 7)]);
+    final fakeHtml = Uint8List.fromList('<!DOCTYPE html><html><title>天空</title></html>'.codeUnits);
+    final attempted = <String>[];
+    final mockDio = Dio()
+      ..httpClientAdapter = _HtmlThenApkAdapter(
+        fakeHtml: fakeHtml,
+        realApk: realApk,
+        onAttempt: attempted.add,
+      );
+    final tempDir = await Directory.systemTemp.createTemp('inkfolio_html_guard_test_');
+    try {
+      final asset = ReleaseAsset(
+        name: 'MoHai-arm64-v8a-v1.1.1+8040.apk',
+        downloadUrl: 'https://github.com/Mowen559/InkFolio/releases/download/v1.1.1%2B8040/MoHai-arm64-v8a-v1.1.1+8040.apk',
+        sizeBytes: realApk.length,
+        platform: ReleasePlatform.android,
+      );
+      final saved = await AppUpdateService.instance.downloadAsset(
+        asset: asset,
+        mirrorPrefix: 'https://ghproxy.net/',
+        saveDirOverride: tempDir.path,
+        customDio: mockDio,
+        onProgress: (_) {},
+      );
+      expect(await File(saved).length(), realApk.length);
+      expect(attempted.length, 2);
+      expect(attempted.first, startsWith('https://ghproxy.net/'));
+      expect(attempted.last, startsWith('https://github.com/'));
+    } finally {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    }
+  });
+}
+
+class _HtmlThenApkAdapter implements HttpClientAdapter {
+  final Uint8List fakeHtml;
+  final Uint8List realApk;
+  final void Function(String url) onAttempt;
+  _HtmlThenApkAdapter({required this.fakeHtml, required this.realApk, required this.onAttempt});
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final url = options.uri.toString();
+    onAttempt(url);
+    final isFirst = url.startsWith('https://ghproxy.net/');
+    if (isFirst) {
+      return ResponseBody(
+        Stream<Uint8List>.value(fakeHtml),
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          Headers.contentLengthHeader: ['${fakeHtml.length}'],
+        },
+      );
+    }
+    return ResponseBody(
+      Stream<Uint8List>.value(realApk),
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['application/vnd.android.package-archive'],
+        Headers.contentLengthHeader: ['${realApk.length}'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _FailFirstAdapter implements HttpClientAdapter {

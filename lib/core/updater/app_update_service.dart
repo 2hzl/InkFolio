@@ -76,7 +76,6 @@ class AppUpdateService {
         createHttpClient: () {
           final client = HttpClient();
           client.findProxy = HttpClient.findProxyFromEnvironment;
-          client.badCertificateCallback = (_, __, ___) => true;
           return client;
         },
       );
@@ -359,7 +358,7 @@ class AppUpdateService {
       final sw = Stopwatch()..start();
       var lastReportMs = 0;
       try {
-        await client.download(
+        final res = await client.download(
           targetUrl,
           partFile.path,
           cancelToken: cancelToken,
@@ -377,7 +376,13 @@ class AppUpdateService {
             }
           },
         );
-        await _verifyDownloadedPart(partFile, asset.sha256);
+        await ReleaseChecksums.validateInstallerFile(
+          partFile,
+          fileName: asset.name,
+          expectedSizeBytes: asset.sizeBytes,
+          expectedSha256: asset.sha256,
+          contentType: res.headers.value(Headers.contentTypeHeader),
+        );
         final targetFile = File(targetPath);
         if (await targetFile.exists()) await targetFile.delete();
         await partFile.rename(targetPath);
@@ -395,15 +400,6 @@ class AppUpdateService {
       }
     }
     throw lastError ?? Exception('下载失败，所有镜像节点均不可用');
-  }
-
-  Future<void> _verifyDownloadedPart(File partFile, String? expectedSha256) async {
-    final expected = expectedSha256?.trim() ?? '';
-    if (expected.isEmpty) return;
-    final valid = await ReleaseChecksums.verifyFileSha256(partFile, expected);
-    if (!valid) {
-      throw Exception('安装包 SHA-256 校验失败，请切换镜像节点或重新下载');
-    }
   }
 
   /// 下载完成后按运行平台执行安装或定位文件

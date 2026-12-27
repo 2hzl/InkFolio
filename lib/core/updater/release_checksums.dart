@@ -72,6 +72,68 @@ class ReleaseChecksums {
     return actual == normalized;
   }
 
+  /// 校验下载安装包的内容类型、体积合理性、二进制魔数与可选 SHA-256
+  static Future<void> validateInstallerFile(
+    File file, {
+    required String fileName,
+    int expectedSizeBytes = 0,
+    String? expectedSha256,
+    String? contentType,
+  }) async {
+    final ct = contentType?.trim().toLowerCase() ?? '';
+    if (ct.contains('text/html') ||
+        ct.contains('application/xhtml') ||
+        ct.contains('application/json') ||
+        ct.contains('text/plain')) {
+      throw Exception('下载镜像返回了非安装包内容 ($ct)，已拦截并切换节点');
+    }
+    if (!await file.exists()) {
+      throw Exception('安装包文件不存在');
+    }
+    final size = await file.length();
+    if (size < 64) {
+      throw Exception('安装包文件异常过小 ($size B)');
+    }
+    if (expectedSizeBytes > 0 &&
+        (size < (expectedSizeBytes * 0.90).floor() || size > (expectedSizeBytes * 1.10).ceil())) {
+      throw Exception('安装包体积异常（实际 $size B，预期约 $expectedSizeBytes B）');
+    }
+    final lower = fileName.trim().toLowerCase();
+    final header = await _readMagicHeader(file, 4);
+    final needZipMagic = lower.endsWith('.apk') ||
+        lower.endsWith('.zip') ||
+        lower.endsWith('.ipa') ||
+        lower.endsWith('.hap') ||
+        lower.endsWith('.msix');
+    if (needZipMagic &&
+        (header.length < 4 ||
+            header[0] != 0x50 ||
+            header[1] != 0x4B ||
+            header[2] != 0x03 ||
+            header[3] != 0x04)) {
+      throw Exception('安装包头部校验失败（非有效 APK/ZIP 文件），可能被镜像劫持');
+    }
+    if (lower.endsWith('.exe') && (header.length < 2 || header[0] != 0x4D || header[1] != 0x5A)) {
+      throw Exception('Windows 安装包头部校验失败（非有效 EXE 文件），可能被镜像劫持');
+    }
+    final expected = expectedSha256?.trim() ?? '';
+    if (expected.isNotEmpty) {
+      final valid = await verifyFileSha256(file, expected);
+      if (!valid) {
+        throw Exception('安装包 SHA-256 校验失败，请切换镜像节点或重新下载');
+      }
+    }
+  }
+
+  static Future<List<int>> _readMagicHeader(File file, int count) async {
+    final raf = await file.open();
+    try {
+      return await raf.read(count);
+    } finally {
+      await raf.close();
+    }
+  }
+
   /// 清理更新缓存目录中的过期安装包与半成品 `.part` 文件
   static Future<int> cleanupStaleUpdates(
     Directory updateDir, {

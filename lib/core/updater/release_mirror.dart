@@ -47,6 +47,12 @@ class ReleaseMirror {
       isRecommended: true,
     ),
     ReleaseMirrorPreset(
+      id: 'direct',
+      name: '官方直连 (不加速)',
+      prefix: '',
+      description: '直连 GitHub 官方节点，适合已配置全局代理或海外网络',
+    ),
+    ReleaseMirrorPreset(
       id: 'ghfast',
       name: 'GHFast 极速镜像',
       prefix: 'https://ghfast.top/',
@@ -57,18 +63,6 @@ class ReleaseMirror {
       name: 'GitMirror 加速',
       prefix: 'https://hub.gitmirror.com/',
       description: '多线 BGP 缓存加速节点，适合持续稳定下载',
-    ),
-    ReleaseMirrorPreset(
-      id: 'ghps',
-      name: 'GHPS 公益通道',
-      prefix: 'https://ghps.cc/',
-      description: '轻量级备用加速节点，适合主节点繁忙时自动兜底',
-    ),
-    ReleaseMirrorPreset(
-      id: 'direct',
-      name: '官方直连 (不加速)',
-      prefix: '',
-      description: '直连 GitHub 官方节点，适合已配置全局代理或海外网络',
     ),
   ];
 
@@ -128,7 +122,7 @@ class ReleaseMirror {
     return out;
   }
 
-  /// 生成下载故障转移候选列表（保留首选，空串表示直连兜底）
+  /// 生成下载故障转移候选列表（保留首选，并优先尝试推荐节点与直连兜底）
   static List<String> downloadCandidatePrefixes([String? preferred]) {
     final out = <String>[];
     void add(String raw) {
@@ -136,10 +130,11 @@ class ReleaseMirror {
       if (!out.contains(norm)) out.add(norm);
     }
     if (preferred != null) add(preferred);
-    for (final prefix in candidatePrefixes(preferred)) {
-      add(prefix);
-    }
+    add(defaultMirrorPrefix);
     add('');
+    for (final p in presets) {
+      add(p.prefix);
+    }
     return out;
   }
 
