@@ -192,4 +192,96 @@ extension _SubpagePageActions on _SubpagePageState {
       ),
     );
   }
+
+  bool get _supportsPagination =>
+      HikerPageFlags.parse(_activeUrl).supportsPagination;
+
+  void _handleSubpageScroll() {
+    if (!_supportsPagination ||
+        _isLoading ||
+        _isLoadingMore ||
+        !_hasMore ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    final pos = _scrollController.position;
+    if (pos.maxScrollExtent > 0 && pos.pixels >= pos.maxScrollExtent - 300) {
+      _loadNextPage();
+    }
+  }
+
+  Future<void> _loadNextPage() async {
+    final code = _cachedSubpageCode;
+    final rule = _effectiveRule ?? widget.rule;
+    if (code == null || code.isEmpty || _isLoadingMore || !_hasMore) return;
+    final epoch = _pageEpoch;
+    final nextPage = _currentPage + 1;
+    // ignore: invalid_use_of_protected_member
+    setState(() => _isLoadingMore = true);
+    final engine = HikerIsolateRunner.acquire(rule: rule);
+    try {
+      final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(
+        _activeUrl,
+        widget.parentItem,
+      );
+      await engine.initSandbox(
+        currentUrl: sandboxUrl,
+        page: nextPage,
+        input: sandboxUrl,
+        initialHtml: widget.parentHtml,
+        initialPageParams: _cachedPageParams,
+      );
+      final moreItems = await engine.executeCode(code);
+      if (!mounted || epoch != _pageEpoch) return;
+      // ignore: invalid_use_of_protected_member
+      setState(() {
+        _isLoadingMore = false;
+        if (moreItems.isEmpty) {
+          _hasMore = false;
+        } else {
+          _currentPage = nextPage;
+          _items = [..._items, ...moreItems];
+        }
+      });
+    } catch (e) {
+      debugPrint('[SubpagePage] 加载第 $nextPage 页失败: $e');
+      if (mounted && epoch == _pageEpoch) {
+        // ignore: invalid_use_of_protected_member
+        setState(() => _isLoadingMore = false);
+      }
+    } finally {
+      engine.recycleOrDispose();
+    }
+  }
+
+  Widget? _buildPaginationFooter(BuildContext context) {
+    if (!_supportsPagination) return null;
+    if (!_isLoadingMore && _hasMore) return null;
+    final theme = Theme.of(context);
+    return Padding(
+      key: const ValueKey('subpage_pagination_footer'),
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Center(
+        child: _isLoadingMore
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('正在加载第 ${_currentPage + 1} 页...',
+                      style: TextStyle(fontSize: 12, color: theme.hintColor)),
+                ],
+              )
+            : Text('已加载全部内容',
+                style: TextStyle(fontSize: 12, color: theme.hintColor)),
+      ),
+    );
+  }
 }

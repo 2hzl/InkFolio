@@ -2,21 +2,23 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
-import '../../core/database/app_database.dart';
 import '../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../core/kernel/contribution_models.dart';
-import '../../core/kernel/custom_slot_models.dart';
 import '../../core/kernel/slot_mount_models.dart';
 import '../../core/kernel/slot_registry.dart';
 import '../../core/kernel/web_bundle_manifest.dart';
 import '../../core/kernel/web_bundle_static_server.dart';
-import '../../domain/models/rule.dart';
+import '../../core/kit/slot_auto_mount_helper.dart';
+
+export 'slot_mount_dialog.dart' show extractDeepAppPageOptions, showMountRuleToSlotDialog;
 
 enum SlotManageDomain {
   home('主页', Icons.home_outlined),
   sidebar('侧边栏', Icons.view_sidebar_outlined),
   videoPlayer('视频播放器', Icons.smart_display_outlined),
   audioPlayer('音频播放器', Icons.headphones_outlined),
+  browser('浏览器', Icons.language_outlined),
+  apps('小程序', Icons.apps_outlined),
   mediaPipeline('媒体管线', Icons.shield_outlined);
 
   final String label;
@@ -49,18 +51,6 @@ const Map<SlotManageDomain, List<SlotDefinitionMeta>> kSlotDomainDefinitions = {
       id: 'home.surface',
       label: '默认主页（单选）',
       description: '同时仅允许激活 1 项；设为主页后启动优先显示，手机返回时率先回到此主页',
-      evalContext: {'surface': 'home'},
-    ),
-    SlotDefinitionMeta(
-      id: 'home.widgets',
-      label: '主页卡片区',
-      description: '主页内嵌扩展卡片与小组件',
-      evalContext: {'surface': 'home'},
-    ),
-    SlotDefinitionMeta(
-      id: 'home.quickActions',
-      label: '主页快捷操作',
-      description: '主页顶部或快捷入口按钮',
       evalContext: {'surface': 'home'},
     ),
   ],
@@ -132,6 +122,21 @@ const Map<SlotManageDomain, List<SlotDefinitionMeta>> kSlotDomainDefinitions = {
     SlotDefinitionMeta(id: 'player.bottomBar.slot3', label: '快捷栏插槽 3', description: '位于进度条上方、收藏与下载左侧（未挂载不占位）', evalContext: {'mediaType': 'audio'}),
     SlotDefinitionMeta(id: 'player.bottomBar.slot4', label: '快捷栏插槽 4', description: '位于进度条上方、收藏与下载左侧（未挂载不占位）', evalContext: {'mediaType': 'audio'}),
   ],
+  SlotManageDomain.browser: [
+    SlotDefinitionMeta(
+      id: 'browser.toolbar',
+      label: '浏览器顶栏扩展',
+      description: '显示在墨海浏览器地址栏右侧，支持停靠式开发者工具（如 WASM DevTools）与轻动作按钮',
+      evalContext: {'surface': 'browser'},
+    ),
+    SlotDefinitionMeta(
+      id: 'browser.newTab',
+      label: '浏览器新标签页扩展',
+      description: '供浏览器自定义起始页或扩展卡片挂载',
+      evalContext: {'surface': 'browser'},
+    ),
+  ],
+  SlotManageDomain.apps: [],
   SlotManageDomain.mediaPipeline: [
     SlotDefinitionMeta(
       id: 'media.pipeline.segment',
@@ -192,156 +197,11 @@ List<ContributedSlotDescriptor> filterDomainSlotEntries(
   return matched;
 }
 
-Future<void> showMountRuleToSlotDialog(
-  BuildContext context, {
-  required SlotManageDomain domain,
-  String? presetSlotId,
-  String? presetMediaType,
-  bool lockSlot = false,
-}) async {
-  final rules = await AppDatabase.instance.getAllRules();
-  if (!context.mounted) return;
-  if (rules.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('当前没有可挂载的本地规则或小程序')),
-    );
-    return;
-  }
-  final domainDefs = <SlotDefinitionMeta>[
-    ...kSlotDomainDefinitions[domain]!,
-    for (final cs in UserCustomSlotStore.instance.slotsForDomain(domain.name))
-      if (cs.enabled)
-        SlotDefinitionMeta(
-          id: cs.id,
-          label: '${cs.label}（自定义）',
-          description: cs.description.isNotEmpty ? cs.description : '用户自定义插槽',
-        ),
-  ];
-  final options = <(String id, String label)>[
-    for (final d in domainDefs) (d.id, '${d.label} (${d.id})'),
-  ];
-  var selectedRule = rules.first;
-  var selectedSlot = options.any((o) => o.$1 == presetSlotId) ? presetSlotId! : options.first.$1;
-  final lockedMedia = presetMediaType;
-  var scopeMedia = lockedMedia ?? 'all';
-  final allowedPresentations = domain == SlotManageDomain.audioPlayer
-      ? const [SlotPresentation.modal, SlotPresentation.danmakuBar]
-      : SlotPresentation.values;
-  var selectedPresentation = allowedPresentations.first;
-  final lockedMeta = domainDefs.firstWhere((d) => d.id == selectedSlot, orElse: () => domainDefs.first);
-
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) => AlertDialog(
-        title: const Text('挂载规则 / 小程序到插槽'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            DropdownButtonFormField<HikerRule>(
-              value: selectedRule,
-              decoration: const InputDecoration(labelText: '选择规则或小程序'),
-              isExpanded: true,
-              items: rules
-                  .map((r) => DropdownMenuItem(
-                        value: r,
-                        child: Text(r.title, overflow: TextOverflow.ellipsis),
-                      ))
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) setState(() => selectedRule = v);
-              },
-            ),
-            const SizedBox(height: 12),
-            if (lockSlot)
-              InputDecorator(
-                decoration: const InputDecoration(labelText: '目标插槽（已锁定）'),
-                child: Text('${domain.label} · ${lockedMeta.label} (${lockedMeta.id})'),
-              )
-            else
-              DropdownButtonFormField<String>(
-                value: selectedSlot,
-                decoration: InputDecoration(labelText: '${domain.label}插槽'),
-                isExpanded: true,
-                items: options
-                    .map((s) => DropdownMenuItem(value: s.$1, child: Text(s.$2, overflow: TextOverflow.ellipsis)))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) setState(() => selectedSlot = v);
-                },
-              ),
-            if (selectedSlot.startsWith('player.')) ...[
-              if (lockedMedia == null) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  value: scopeMedia,
-                  decoration: const InputDecoration(labelText: '生效场景'),
-                  items: const [
-                    DropdownMenuItem(value: 'all', child: Text('视频与音频通用')),
-                    DropdownMenuItem(value: 'video', child: Text('仅视频播放器')),
-                    DropdownMenuItem(value: 'audio', child: Text('仅音频播放器')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => scopeMedia = v);
-                  },
-                ),
-              ],
-              if (selectedSlot == 'player.sidePanel' || selectedSlot.startsWith('player.bottomBar.')) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<SlotPresentation>(
-                  value: selectedPresentation,
-                  decoration: const InputDecoration(labelText: '出现样式'),
-                  items: allowedPresentations
-                      .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => selectedPresentation = v);
-                  },
-                ),
-              ],
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('挂载')),
-        ],
-      ),
-    ),
-  );
-  if (ok != true) return;
-  final isDsl = selectedRule.isDeepApp;
-  final appId = selectedRule.url.startsWith('deepapp://')
-      ? selectedRule.url.substring('deepapp://'.length).split('?').first.trim()
-      : selectedRule.id;
-  final whenExpr = !selectedSlot.startsWith('player.') || scopeMedia == 'all'
-      ? null
-      : "mediaType == '$scopeMedia'";
-
-  try {
-    await UserSlotMountStore.instance.upsertMount(
-      SlotMountDescriptor(
-        id: 'pin_${DateTime.now().millisecondsSinceEpoch}',
-        providerId: appId,
-        slot: selectedSlot,
-        carrier: isDsl ? SlotCarrier.dsl : SlotCarrier.hiker,
-        label: selectedRule.title,
-        icon: isDsl ? 'widgets' : 'puzzle',
-        when: whenExpr,
-        presentation: selectedPresentation,
-        target: {
-          if (isDsl) 'appId': appId else 'ruleId': selectedRule.id,
-          'entryPage': 'home',
-        },
-      ),
-    );
-  } on FormatException catch (e) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
-  }
-}
+/// 判断预设 `app:*` 插槽是否不在静态域定义中
+bool domainDefsMissingPreset(List<SlotDefinitionMeta> defs, String? presetSlotId) =>
+    presetSlotId != null &&
+    presetSlotId.trim().startsWith('app:') &&
+    !defs.any((d) => d.id == presetSlotId.trim());
 
 Future<void> importWebBundleWithFeedback(BuildContext context) async {
   final picked = await FilePicker.pickFiles(
@@ -397,8 +257,33 @@ Future<void> importWebBundleWithFeedback(BuildContext context) async {
     }
     return;
   }
+  final autoReport = await SlotAutoMountHelper.applyPostInstallDefaults(
+    installedProviderIds: {mf.id},
+  );
   if (!context.mounted) return;
+  final suggestion = autoReport.switchSuggestions.isNotEmpty
+      ? autoReport.switchSuggestions.first
+      : null;
+  final extraHint = autoReport.buildFriendlySummary();
   ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text('已挂载编译前端包「${mf.name}」（${mf.slots.length} 个插槽）')),
+    SnackBar(
+      content: Text(
+        extraHint.isNotEmpty
+            ? '已挂载编译前端包「${mf.name}」，$extraHint'
+            : '已挂载编译前端包「${mf.name}」（${mf.slots.length} 个插槽）',
+      ),
+      action: suggestion != null
+          ? SnackBarAction(
+              label: '立即切换',
+              onPressed: () {
+                if (suggestion.slotId == 'home.surface') {
+                  UserSlotMountStore.instance.setActiveHomeSurface(suggestion.uniqueKey);
+                } else {
+                  UserSlotMountStore.instance.setActiveAudioBackground(suggestion.uniqueKey);
+                }
+              },
+            )
+          : null,
+    ),
   );
 }

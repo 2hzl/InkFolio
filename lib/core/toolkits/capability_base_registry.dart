@@ -74,9 +74,25 @@ class CapabilityBaseRegistry extends ChangeNotifier {
       if (decoded is! Map) return;
       if (decoded['entries'] is List) {
         for (final item in decoded['entries'] as List) {
-          if (item is Map) {
-            final entry = CapabilityBaseEntry.fromJson(Map<String, dynamic>.from(item));
-            if (entry.key.isNotEmpty) _entries[entry.key] = entry;
+          if (item is! Map) continue;
+          final e = CapabilityBaseEntry.fromJson(Map<String, dynamic>.from(item));
+          if (e.key.isEmpty) continue;
+          final prev = _entries[e.key];
+          if (prev == null) {
+            _entries[e.key] = e;
+          } else {
+            final newer = e.registeredAtMs >= prev.registeredAtMs ? e : prev;
+            final older = identical(newer, e) ? prev : e;
+            final hasCustom = newer.customRolesOverridden || newer.customRoles.isNotEmpty;
+            _entries[e.key] = CapabilityBaseEntry(
+              key: e.key, ruleId: newer.ruleId.isNotEmpty ? newer.ruleId : older.ruleId,
+              appId: newer.appId.isNotEmpty ? newer.appId : older.appId, title: newer.title,
+              roles: {...older.roles, ...newer.roles}.toList(),
+              customRoles: hasCustom ? newer.customRoles : older.customRoles,
+              customRolesOverridden: hasCustom ? newer.customRolesOverridden : older.customRolesOverridden,
+              description: newer.description.isNotEmpty ? newer.description : older.description,
+              source: newer.source, registeredAtMs: newer.registeredAtMs,
+            );
           }
         }
       }
@@ -320,15 +336,10 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     }
     _unhiddenKeys.remove(key);
     _entries[key] = CapabilityBaseEntry(
-      key: key,
-      ruleId: incoming.ruleId,
-      appId: incoming.appId,
-      title: incoming.title,
-      roles: incoming.roles,
-      customRoles: incoming.customRoles,
+      key: key, ruleId: incoming.ruleId, appId: incoming.appId, title: incoming.title,
+      roles: incoming.roles, customRoles: incoming.customRoles,
       customRolesOverridden: incoming.customRolesOverridden,
-      description: incoming.description,
-      source: incoming.source,
+      description: incoming.description, source: incoming.source,
       registeredAtMs: incoming.registeredAtMs,
     );
     await _persist();
@@ -422,21 +433,19 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     }
 
     for (final entry in _entries.values) {
-      if (byKey.containsKey(entry.key) || _unhiddenKeys.contains(entry.key)) continue;
-      final appId = entry.appId.isNotEmpty ? entry.appId : entry.key;
+      final normKey = normalizeKey(entry.key);
+      final appId = entry.appId.isNotEmpty ? entry.appId : normKey;
+      final normApp = normalizeKey(appId);
+      if (byKey.containsKey(normKey) || byKey.containsKey(normApp) || _unhiddenKeys.contains(normKey)) continue;
+      if (reg.findActiveReplacementId(normKey) != null || reg.findActiveReplacementId(normApp) != null) continue;
       final bundle = reg.bundleFor(appId);
-      byKey[entry.key] = CapabilityBaseSnapshot(
-        key: entry.key,
-        ruleId: entry.ruleId,
-        appId: appId,
-        title: entry.title,
-        version: bundle?.packageVersion ?? '1',
-        description: entry.description,
+      if (entry.source == 'market' && bundle == null) continue;
+      byKey[normKey] = CapabilityBaseSnapshot(
+        key: normKey, ruleId: entry.ruleId, appId: appId, title: entry.title,
+        version: bundle?.packageVersion ?? '1', description: entry.description,
         roles: _mergeRoles(entry: entry, bundle: bundle),
         exportedPipelines: _extractPipelines(null, bundle),
-        enabled: reg.isPackageEnabled(appId),
-        hasUiPages: false,
-        source: entry.source,
+        enabled: reg.isPackageEnabled(appId), hasUiPages: false, source: entry.source,
       );
     }
 

@@ -139,14 +139,25 @@ class UserSlotMountStore extends ChangeNotifier {
 
   final List<SlotMountDescriptor> _mounts = [];
   bool _loaded = false;
+  Future<void>? _loadFuture;
 
   List<SlotMountDescriptor> get mounts => List.unmodifiable(_mounts);
 
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
+  Future<void> ensureLoaded() {
+    if (_loaded) return Future<void>.value();
+    return _loadFuture ??= _loadInternal();
+  }
+
+  /// 标记测试环境下已完成加载，防止后台 `AppDatabase` 未就绪导致挂起
+  @visibleForTesting
+  void markLoadedForTest() {
     _loaded = true;
-    await UserCustomSlotStore.instance.ensureLoaded();
+    _loadFuture = null;
+  }
+
+  Future<void> _loadInternal() async {
     try {
+      await UserCustomSlotStore.instance.ensureLoaded();
       final raw = await AppDatabase.instance.getVar(storageKey);
       if (raw != null && raw.trim().isNotEmpty) {
         final decoded = jsonDecode(raw);
@@ -170,7 +181,12 @@ class UserSlotMountStore extends ChangeNotifier {
               .importAssembly(Map<String, dynamic>.from(decodedAsm));
         }
       }
-    } catch (_) {}
+      _loaded = true;
+    } catch (_) {
+      _loaded = true;
+    } finally {
+      _loadFuture = null;
+    }
     _syncToKernel();
   }
 
@@ -193,14 +209,62 @@ class UserSlotMountStore extends ChangeNotifier {
     await saveAssemblyState();
   }
 
+  /// 自定义插槽展示图标并持久化（传空/null 恢复作者默认）
+  Future<void> setSlotIconOverride(String uniqueKey, String? icon) async {
+    await ensureLoaded();
+    ContributionRegistry.instance.extensions.setSlotIconOverride(uniqueKey, icon);
+    await saveAssemblyState();
+  }
+
+  /// 绑定或清空插槽快捷键并持久化（冲突键传 `clearConflictKey` 可一并替换）
+  Future<void> setSlotShortcut(
+    String uniqueKey,
+    String? shortcut, {
+    String? clearConflictKey,
+  }) async {
+    await ensureLoaded();
+    final ext = ContributionRegistry.instance.extensions;
+    if (clearConflictKey != null && clearConflictKey != uniqueKey) {
+      ext.setSlotShortcut(clearConflictKey, null);
+    }
+    ext.setSlotShortcut(uniqueKey, shortcut);
+    await saveAssemblyState();
+  }
+
+  /// 同时更新插槽图标覆盖与快捷键并一次性落盘
+  Future<void> setSlotAppearance(
+    String uniqueKey, {
+    String? icon,
+    String? shortcut,
+    String? clearConflictKey,
+  }) async {
+    await ensureLoaded();
+    final ext = ContributionRegistry.instance.extensions;
+    ext.setSlotIconOverride(uniqueKey, icon);
+    if (clearConflictKey != null && clearConflictKey != uniqueKey) {
+      ext.setSlotShortcut(clearConflictKey, null);
+    }
+    ext.setSlotShortcut(uniqueKey, shortcut);
+    await saveAssemblyState();
+  }
+
+  /// 恢复浏览器开发者工具默认切换键（`F12`）
+  Future<void> resetBrowserDevToolsShortcut() async {
+    await ensureLoaded();
+    ContributionRegistry.instance.extensions.resetBrowserDevToolsShortcut();
+    await saveAssemblyState();
+  }
+
   /// 设定唯一默认主页（`home.surface` 单选互斥；传 `null` 恢复系统默认）
   Future<void> setActiveHomeSurface(String? uniqueKey) async {
+    await ensureLoaded();
     ContributionRegistry.instance.extensions.setActiveHomeSurface(uniqueKey);
     await saveAssemblyState();
   }
 
   /// 设定唯一音频播放背景皮肤（`player.background` 单选互斥；传 `null` 恢复默认纯净背景）
   Future<void> setActiveAudioBackground(String? uniqueKey) async {
+    await ensureLoaded();
     ContributionRegistry.instance.extensions.setActiveAudioBackground(uniqueKey);
     await saveAssemblyState();
   }
@@ -248,10 +312,23 @@ class UserSlotMountStore extends ChangeNotifier {
   }
 
   Future<void> upsertMount(SlotMountDescriptor mount) async {
-    _validateMountTarget(mount);
     await ensureLoaded();
+    _validateMountTarget(mount);
     _mounts.removeWhere((m) => m.uniqueKey == mount.uniqueKey);
     _mounts.add(mount);
+    _mounts.sort((a, b) => a.order.compareTo(b.order));
+    await _persistAndSync();
+  }
+
+  /// 原子替换全部用户挂载（用于方案回滚），同步持久化至 `sys_user_slot_mounts_v1` 防重启复活
+  Future<void> replaceAllMounts(List<SlotMountDescriptor> nextMounts) async {
+    await ensureLoaded();
+    _mounts
+      ..clear()
+      ..addAll(nextMounts.where((m) =>
+          m.id.isNotEmpty &&
+          m.providerId.isNotEmpty &&
+          ContributionRegistry.instance.extensions.acceptsSlotName(m.slot)));
     _mounts.sort((a, b) => a.order.compareTo(b.order));
     await _persistAndSync();
   }
@@ -261,6 +338,7 @@ class UserSlotMountStore extends ChangeNotifier {
     required String providerId,
     required List<SlotMountDescriptor> nextMounts,
   }) async {
+    await ensureLoaded();
     for (final m in nextMounts) {
       _validateMountTarget(m);
     }
@@ -391,6 +469,7 @@ class UserSlotMountStore extends ChangeNotifier {
   void resetForTest() {
     _mounts.clear();
     _loaded = false;
+    _loadFuture = null;
     _syncToKernel();
   }
 }

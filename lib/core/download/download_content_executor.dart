@@ -16,7 +16,16 @@ import 'download_media_classifier.dart';
 class DownloadContentExecutor {
   DownloadContentExecutor._();
 
-  /// 下载直链二进制文件，支持断点续传、HLS 动态嗅探转交，以及实时 `.part` 刷盘水位供视频边下边播
+  /// 解析 HTTP 416 `Content-Range: bytes */<total>` 中的远端总字节数
+  static int? parseTotalBytesFrom416ContentRange(String? rawHeader) {
+    final clean = (rawHeader ?? '').trim();
+    final match = RegExp(r'bytes\s+\*/(\d+)', caseSensitive: false).firstMatch(clean);
+    if (match == null) return null;
+    final parsed = int.tryParse(match.group(1)!);
+    return (parsed != null && parsed > 0) ? parsed : null;
+  }
+
+  /// 下载直链二进制文件，支持断点续传、HTTP 416 完整性校验、断线自动退避续传、HLS 嗅探与边下边播
   static Future<({
     bool isHlsRedirect,
     String effectiveUrl,
@@ -25,6 +34,63 @@ class DownloadContentExecutor {
     String? localPath,
     int totalBytes,
   })> executeDirectStream({
+    required String id,
+    required String url,
+    required Map<String, String> headers,
+    required DownloadMediaType mediaType,
+    required Directory taskDir,
+    required CancelToken cancelToken,
+    required void Function(LiveDirectSession session) onDirectSession,
+    required Future<void> Function(double progress, int receivedBytes) onProgress,
+    int maxTransientRetries = 3,
+    Duration retryBaseDelay = const Duration(milliseconds: 800),
+  }) async {
+    Object? lastError;
+    for (int attempt = 0; attempt <= maxTransientRetries; attempt++) {
+      if (cancelToken.isCancelled) {
+        return (isHlsRedirect: false, effectiveUrl: url, prefetchedM3u8: null, contentType: null, localPath: null, totalBytes: 0);
+      }
+      try {
+        return await _executeDirectStreamOnce(
+          id: id,
+          url: url,
+          headers: headers,
+          mediaType: mediaType,
+          taskDir: taskDir,
+          cancelToken: cancelToken,
+          onDirectSession: onDirectSession,
+          onProgress: onProgress,
+        );
+      } catch (e) {
+        if (cancelToken.isCancelled || attempt >= maxTransientRetries || !_isRetryableStreamError(e)) {
+          rethrow;
+        }
+        lastError = e;
+        final delay = Duration(milliseconds: retryBaseDelay.inMilliseconds * (1 << attempt));
+        await Future.delayed(delay);
+      }
+    }
+    throw lastError ?? Exception('直链流下载失败');
+  }
+
+  static bool _isRetryableStreamError(Object error) {
+    if (error is SocketException || error is TimeoutException) return true;
+    if (error is HttpException) {
+      final msg = error.message.toLowerCase();
+      return msg.contains('connection') || msg.contains('reset') || msg.contains('closed') || msg.contains('416_stale_part');
+    }
+    final text = error.toString().toLowerCase();
+    return text.contains('connection reset') || text.contains('connection closed') || text.contains('broken pipe') || text.contains('timed out');
+  }
+
+  static Future<({
+    bool isHlsRedirect,
+    String effectiveUrl,
+    String? prefetchedM3u8,
+    String? contentType,
+    String? localPath,
+    int totalBytes,
+  })> _executeDirectStreamOnce({
     required String id,
     required String url,
     required Map<String, String> headers,
@@ -57,21 +123,30 @@ class DownloadContentExecutor {
       }
 
       if (res.statusCode == HttpStatus.requestedRangeNotSatisfiable && existingBytes > 0) {
-        final finalExt = DownloadMediaClassifier.pickExtension(
-          url: url,
-          mediaType: mediaType,
-          contentType: res.headers.contentType?.toString(),
+        final remoteTotal = parseTotalBytesFrom416ContentRange(
+          res.headers.value(HttpHeaders.contentRangeHeader),
         );
-        final finalPath = p.join(taskDir.path, 'media$finalExt');
-        await partFile.rename(finalPath);
-        return (
-          isHlsRedirect: false,
-          effectiveUrl: url,
-          prefetchedM3u8: null,
-          contentType: res.headers.contentType?.toString(),
-          localPath: finalPath,
-          totalBytes: existingBytes,
-        );
+        if (remoteTotal != null && remoteTotal == existingBytes) {
+          final finalExt = DownloadMediaClassifier.pickExtension(
+            url: url,
+            mediaType: mediaType,
+            contentType: res.headers.contentType?.toString(),
+          );
+          final finalPath = p.join(taskDir.path, 'media$finalExt');
+          if (await File(finalPath).exists()) await File(finalPath).delete();
+          await partFile.rename(finalPath);
+          return (
+            isHlsRedirect: false,
+            effectiveUrl: url,
+            prefetchedM3u8: null,
+            contentType: res.headers.contentType?.toString(),
+            localPath: finalPath,
+            totalBytes: existingBytes,
+          );
+        }
+        // 本地 .part 字节数与远端总大小不一致（或服务端未返回 Content-Range）：严禁盲判完成，删脏文件从 0 重下
+        if (await partFile.exists()) await partFile.delete();
+        throw HttpException('HTTP 416_stale_part (local=$existingBytes, remote=$remoteTotal)', uri: uri);
       }
 
       final useCurlFallback = (res.statusCode == 403 ||

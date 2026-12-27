@@ -193,6 +193,11 @@ void main() {
       expect(find.textContaining('Ln 1, Col 1'), findsOneWidget);
 
       await tester.tap(find.text('编译运行'));
+      await tester.pump();
+      for (var i = 0; i < 40 && find.textContaining('Fib(10) = 55').evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Fib(10) = 55'), findsOneWidget);
@@ -259,6 +264,11 @@ void main() {
       await tester.tap(find.text('main.js').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('编译运行'));
+      await tester.pump();
+      for (var i = 0; i < 40 && find.textContaining('Fib(10) = 55').evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
       expect(find.textContaining('Fib(10) = 55'), findsOneWidget);
       expect(tester.takeException(), isNull);

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/device/tv_remote_key_mapper.dart';
 import 'tv_focus_navigation.dart';
+import 'tv_focus_reveal.dart';
 
 /// Shares TV input handling across TextField, TextFormField and modal routes.
 class TvRemoteInputHost extends StatefulWidget {
@@ -98,10 +99,40 @@ class _TvRemoteInputHostState extends State<TvRemoteInputHost> with WidgetsBindi
     });
   }
 
+  bool get _isTvDevice =>
+      DeviceProfile.overrideMode == FormFactorOverride.tv ||
+      (DeviceProfile.overrideMode == FormFactorOverride.auto &&
+          (DeviceProfile.nativeCapabilities?.isTvHardware ?? false));
+
+  FocusScopeNode _deepestActiveScope(FocusNode? primary) {
+    if (primary is FocusScopeNode) return primary;
+    var scope = FocusManager.instance.rootScope;
+    while (scope.focusedChild is FocusScopeNode) {
+      scope = scope.focusedChild! as FocusScopeNode;
+    }
+    return scope;
+  }
+
   KeyEventResult _handleKey(KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     final editable = _focusedEditable();
-    if (editable == null || !DeviceProfile.isTv(editable.context)) return KeyEventResult.ignored;
+    if (editable == null) {
+      if (_isTvDevice &&
+          TvFocusReveal.direction(event.logicalKey) != null) {
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary == null || primary is FocusScopeNode) {
+          final first = TvDirectionalTraversalPolicy.findFirstFocusable(
+            _deepestActiveScope(primary),
+          );
+          if (first != null) {
+            TvFocusReveal.request(first);
+            return KeyEventResult.handled;
+          }
+        }
+      }
+      return KeyEventResult.ignored;
+    }
+    if (!DeviceProfile.isTv(editable.context)) return KeyEventResult.ignored;
     final field = editable.widget;
     final key = event.logicalKey;
     final editing = TvRemoteInputHost.hasActiveIme(editable.context, field.controller);
@@ -148,6 +179,32 @@ class _TvRemoteInputHostState extends State<TvRemoteInputHost> with WidgetsBindi
     return null;
   }
 
+  KeyEventResult _handleFallbackDirectionKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    if (TvFocusReveal.direction(event.logicalKey) == null) return KeyEventResult.ignored;
+    final primary = FocusManager.instance.primaryFocus;
+    final ctx = primary?.context;
+    if (!_isTvDevice && (ctx == null || !DeviceProfile.isTv(ctx))) return KeyEventResult.ignored;
+    final editor = ctx?.findAncestorStateOfType<EditableTextState>();
+    if (editor != null && TvRemoteInputHost.hasActiveIme(editor.context, editor.widget.controller)) {
+      return KeyEventResult.ignored;
+    }
+    if (primary == null || primary is FocusScopeNode) {
+      final first = TvDirectionalTraversalPolicy.findFirstFocusable(_deepestActiveScope(primary));
+      if (first != null) {
+        TvFocusReveal.request(first);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    return TvDirectionalTraversalPolicy.move(primary, event);
+  }
+
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: _handleFallbackDirectionKey,
+        child: widget.child,
+      );
 }

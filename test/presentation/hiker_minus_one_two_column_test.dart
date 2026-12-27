@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
+import 'package:deepcloud_mobile/core/config/workspace_mode_preferences.dart';
 import 'package:deepcloud_mobile/core/download/download_media_classifier.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/components/adaptive_scaffold.dart';
@@ -42,7 +44,14 @@ void main() {
     var openedSettings = false;
 
     await tester.binding.setSurfaceSize(const Size(375, 812));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    addTearDown(() {
+      tester.binding.setSurfaceSize(null);
+      WorkspaceModePreferences.instance.resetForTest(freeAssemblyMode: false);
+      CloudAuthService.instance.setSessionForTesting(loggedIn: false, offlineGuestMode: false);
+    });
+    WorkspaceModePreferences.instance.resetForTest(freeAssemblyMode: false);
+    WorkspaceModePreferences.instance.debugWriterOverride = (_, __) async {};
+    CloudAuthService.instance.setSessionForTesting(loggedIn: false, offlineGuestMode: false);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -67,14 +76,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. 第一栏按最多 5 个一级分组归集（常看/应用/共享/工具/设置），且保留 sidebar_nav_sources 隐藏契约
+    // 1. 普通未登录态：无割裂分组标题，仅展示 最近/应用/缓存，隐藏广场与开发者专区
     expect(tester.takeException(), isNull);
-    expect(find.byKey(const ValueKey('sidebar_group_watch')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_group_apps')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_group_share')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_group_tools')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_group_settings')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_group_watch')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar_group_developer')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar_nav_share')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar_nav_more')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_search')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_manage')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_history')), findsOneWidget);
@@ -82,14 +90,14 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('sidebar_nav_apps')),
-        matching: find.text('我的程序'),
+        matching: find.text('应用'),
       ),
       findsOneWidget,
     );
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('sidebar_nav_settings')),
-        matching: find.text('系统设置'),
+        matching: find.text('设置'),
       ),
       findsOneWidget,
     );
@@ -97,19 +105,18 @@ void main() {
       tester.getRect(find.byKey(const ValueKey('sidebar_nav_history'))).top,
       lessThan(tester.getRect(find.byKey(const ValueKey('sidebar_nav_apps'))).top),
     );
-    expect(find.text('最近浏览'), findsWidgets);
-    expect(find.textContaining('最近小程序'), findsOneWidget);
-    expect(find.textContaining('播放足迹'), findsOneWidget);
-    expect(find.textContaining('我的收藏'), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('最近')), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('足迹')), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('收藏')), findsOneWidget);
+    expect(find.textContaining('最近小程序'), findsNothing);
 
-    // 2. 切换至「我的程序」即内置搜索框、分组下拉与管理按钮联动
+    // 2. 切换至「应用」即内置搜索框、分组下拉与管理按钮联动
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sidebar_apps_manage_btn')), findsOneWidget);
     expect(find.byTooltip('重新读取规则'), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_repo')), findsNothing);
     expect(find.byKey(const ValueKey('apps_mode_tabs')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_nav_more')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_group_dropdown')), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('sidebar_group_dropdown')), matching: find.text('全部')), findsOneWidget);
     expect(find.textContaining('分组:'), findsNothing);
@@ -136,14 +143,15 @@ void main() {
     expect(find.byKey(const ValueKey('sidebar_inspected_preview_card')), findsNothing);
     expect(picked?.id, 'r_6');
 
-    // 4. 切回「最近浏览」：直接在第二栏内嵌三 Tab 视图（最近小程序/播放足迹/我的收藏），无跳转按钮
+    // 4. 切回「最近浏览」：直接在第二栏内嵌三 Tab 视图（最近/足迹/收藏），无跳转按钮
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_history')));
     await tester.pump(const Duration(milliseconds: 200));
     expect(tester.takeException(), isNull);
     expect(find.text('完整记录'), findsNothing);
-    expect(find.textContaining('最近小程序'), findsOneWidget);
-    expect(find.textContaining('播放足迹'), findsOneWidget);
-    expect(find.textContaining('我的收藏'), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('最近')), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('足迹')), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('收藏')), findsOneWidget);
+    expect(find.textContaining('最近小程序'), findsNothing);
 
     // 5. 切换「离线缓存」：直接在第二栏内嵌 DownloadsPage，不再出现跳转中间页且提供品类下拉
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_downloads')));
@@ -154,7 +162,7 @@ void main() {
     expect(find.descendant(of: find.byKey(const ValueKey('downloads_type_dropdown')), matching: find.text('全部')), findsOneWidget);
     expect(find.text('全部 (0)'), findsOneWidget);
 
-    // 6. 点击「我的程序」顶栏右上角竖向三点按钮原地弹出「管理分组」菜单，不再跳转独立管理页
+    // 6. 点击「应用」顶栏右上角竖向三点按钮原地弹出维护菜单（含管理分组/失效检测/秘密空间）
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_apps')));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.byKey(const ValueKey('sidebar_apps_manage_btn')));
@@ -162,12 +170,14 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(openedImport, isFalse);
     expect(find.byKey(const ValueKey('sidebar_apps_menu_manage_groups')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_apps_menu_health_check')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_apps_menu_secret_space')), findsOneWidget);
     expect(find.byKey(const ValueKey('manage_group_dropdown')), findsNothing);
     // 关闭弹窗菜单再继续后续页签切换
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
-    // 7. 规则仓库已拆分进「我的程序 → 获取更多」与「能力底座 → 仓库获取」，切换验证内嵌仓库(分类下拉)与精简工具菜单
+    // 7. 规则仓库已拆分进「应用 → 获取更多」，开启登录后开发者模式解锁「工作台」
     await tester.tap(find.descendant(of: find.byKey(const ValueKey('apps_mode_tabs')), matching: find.text('获取更多')));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('搜索精选小程序、规则作者...'), findsOneWidget);
@@ -175,32 +185,44 @@ void main() {
     expect(find.textContaining('分类:'), findsNothing);
     expect(tester.takeException(), isNull);
 
+    CloudAuthService.instance.setSessionForTesting(
+      token: 'tok',
+      userId: '1',
+      username: 'dev',
+      loggedIn: true,
+      offlineGuestMode: false,
+      notify: true,
+    );
+    await WorkspaceModePreferences.instance.setDeveloperMode(true);
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byKey(const ValueKey('sidebar_group_developer')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('sidebar_nav_more')));
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_more')));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('工具管理'), findsWidgets);
+    expect(find.text('开发者工作台'), findsOneWidget);
     expect(find.text('JS 执行引擎与兼容'), findsOneWidget);
-    expect(find.text('规则失效检测'), findsOneWidget);
     expect(find.text('新建规则'), findsOneWidget);
     expect(find.text('组件仓库与自定义页面'), findsOneWidget);
     expect(find.text('网页规则编辑器 (Web IDE)'), findsOneWidget);
-    expect(find.text('秘密空间管理'), findsOneWidget);
+    expect(find.text('代码编译工作台'), findsOneWidget);
+    expect(find.text('开发者手册'), findsOneWidget);
+    expect(find.text('沙箱离线自检 (56 种组件)'), findsOneWidget);
+    expect(find.text('秘密空间管理'), findsNothing);
     expect(find.text('批量管理'), findsNothing);
     expect(find.text('管理分组'), findsNothing);
-    expect(find.text('导入本地压缩包'), findsNothing);
-    expect(find.text('我的规则云空间'), findsNothing);
-    expect(find.text('沙箱离线自检 (56 种组件)'), findsNothing);
 
-    // 7b. 切换「问题反馈」：在第二栏直接内嵌 FeedbackDialog 表单
-    await tester.tap(find.byKey(const ValueKey('sidebar_nav_feedback')));
-    await tester.pumpAndSettle();
+    // 7b. 底部「帮助」入口包含教程引导与右上角「问题反馈」按钮
+    await tester.tap(find.byKey(const ValueKey('sidebar_nav_guide')));
+    await tester.pump(const Duration(milliseconds: 250));
     expect(tester.takeException(), isNull);
-    expect(find.text('问题反馈与建议'), findsOneWidget);
-    expect(find.text('立即提交'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tutorial_open_feedback_btn')), findsOneWidget);
 
-    // 8. 点击「系统设置」直接触发跳转系统设置，不再展示二级过渡卡片
+    // 8. 点击底部「设置」直接触发跳转系统设置
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_settings')));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('前往系统设置'), findsNothing);
     expect(openedSettings, isTrue);
   });
@@ -273,7 +295,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('离线缓存'), findsOneWidget);
+    expect(find.byTooltip('缓存'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sidebar_nav_downloads')));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byKey(const ValueKey('downloads_type_dropdown')), findsOneWidget);

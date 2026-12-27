@@ -13,6 +13,7 @@ class Mp4CencBoxParser {
 
     final patches = <CencHeaderPatch>[];
     final samples = <CencSampleEntry>[];
+    final trackIvLens = <int, int>{};
     var defaultIvLen = 8;
 
     var pos = 0;
@@ -33,10 +34,10 @@ class Mp4CencBoxParser {
 
       if (ty == 'moov' && sz <= 32 * 1024 * 1024) {
         final moovBytes = await source.readRange(pos, pos + sz - 1);
-        _parseMoov(moovBytes, pos, patches, samples, (v) => defaultIvLen = v);
+        _parseMoov(moovBytes, pos, patches, samples, trackIvLens, (v) => defaultIvLen = v);
       } else if (ty == 'moof' && sz <= 8 * 1024 * 1024) {
         final moofBytes = await source.readRange(pos, pos + sz - 1);
-        _parseMoof(moofBytes, pos, defaultIvLen, patches, samples);
+        _parseMoof(moofBytes, pos, defaultIvLen, trackIvLens, patches, samples);
       }
       pos += sz;
     }
@@ -49,11 +50,14 @@ class Mp4CencBoxParser {
     int baseOffset,
     List<CencHeaderPatch> patches,
     List<CencSampleEntry> samples,
+    Map<int, int> trackIvLens,
     void Function(int) onDefaultIvLen,
   ) {
     _walkBoxes(b, 8, b.length, (ty, pos, sz, _) {
       if (ty != 'trak') return;
       var ivLen = 8;
+      var hasTenc = false;
+      int? trackId;
       int? sencLocalPos;
       var sencLocalEnd = 0;
       final sampleSizes = <int>[];
@@ -62,7 +66,11 @@ class Mp4CencBoxParser {
 
       void walk(int s, int e) {
         _walkBoxes(b, s, e, (cTy, cPos, cSz, cHdr) {
-          if (cTy == 'mdia' || cTy == 'minf' || cTy == 'stbl' || cTy == 'sinf' || cTy == 'schi') {
+          if (cTy == 'tkhd' && cPos + cHdr + 16 <= cPos + cSz) {
+            final version = b[cPos + cHdr];
+            final idOff = cPos + cHdr + (version == 1 ? 20 : 12);
+            if (idOff + 4 <= cPos + cSz) trackId = _u32(b, idOff);
+          } else if (cTy == 'mdia' || cTy == 'minf' || cTy == 'stbl' || cTy == 'sinf' || cTy == 'schi') {
             walk(cPos + cHdr, cPos + cSz);
           } else if (cTy == 'stsd' && cPos + cHdr + 8 <= cPos + cSz) {
             walk(cPos + cHdr + 8, cPos + cSz);
@@ -85,6 +93,7 @@ class Mp4CencBoxParser {
               });
             }
           } else if (cTy == 'tenc' && cPos + cHdr + 8 <= cPos + cSz) {
+            hasTenc = true;
             final v = b[cPos + cHdr + 7];
             if (v == 8 || v == 16) {
               ivLen = v;
@@ -126,6 +135,9 @@ class Mp4CencBoxParser {
       }
 
       walk(pos + 8, pos + sz);
+      if (hasTenc && trackId != null) {
+        trackIvLens[trackId!] = ivLen;
+      }
       if (sencLocalPos == null || sampleSizes.isEmpty || stsc.isEmpty || chunkOffsets.isEmpty) return;
 
       final locs = _buildNonFragmentedLocs(sampleSizes, stsc, chunkOffsets);
@@ -137,11 +149,13 @@ class Mp4CencBoxParser {
     Uint8List b,
     int moofFileOffset,
     int defaultIvLen,
+    Map<int, int> trackIvLens,
     List<CencHeaderPatch> patches,
     List<CencSampleEntry> samples,
   ) {
     _walkBoxes(b, 8, b.length, (ty, pos, sz, hdr) {
       if (ty != 'traf') return;
+      int? trackId;
       var baseDataOffset = moofFileOffset;
       var defaultSampleSize = 0;
       int? dataOffset;
@@ -150,8 +164,9 @@ class Mp4CencBoxParser {
       var sencLocalEnd = 0;
 
       _walkBoxes(b, pos + hdr, pos + sz, (cTy, cPos, cSz, cHdr) {
-        if (cTy == 'tfhd' && cPos + cHdr + 4 <= cPos + cSz) {
+        if (cTy == 'tfhd' && cPos + cHdr + 8 <= cPos + cSz) {
           final flags = _u32(b, cPos + cHdr) & 0xFFFFFF;
+          trackId = _u32(b, cPos + cHdr + 4);
           var p = cPos + cHdr + 8;
           if ((flags & 0x01) != 0 && p + 8 <= cPos + cSz) {
             baseDataOffset = _u64(b, p);
@@ -196,7 +211,8 @@ class Mp4CencBoxParser {
         locs.add((offset: cur, size: s));
         cur += s;
       }
-      _extractSencEntries(b, sencLocalPos!, sencLocalEnd, defaultIvLen, locs, samples);
+      final activeIvLen = (trackId != null ? trackIvLens[trackId!] : null) ?? defaultIvLen;
+      _extractSencEntries(b, sencLocalPos!, sencLocalEnd, activeIvLen, locs, samples);
     });
   }
 

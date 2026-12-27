@@ -131,7 +131,7 @@ class Mp4CencDecryptor {
     return out;
   }
 
-  static int _processMoovTrak(
+  static ({int? trackId, int? ivLen}) _processMoovTrak(
     Uint8List data,
     int trakPos,
     int trakEnd,
@@ -139,6 +139,8 @@ class Mp4CencDecryptor {
     Uint8List key,
   ) {
     var ivLen = 8;
+    var hasTenc = false;
+    int? trackId;
     int? sencPos;
     var sencEnd = 0;
     final sampleSizes = <int>[];
@@ -147,7 +149,11 @@ class Mp4CencDecryptor {
 
     void walk(int s, int e) {
       _walkBoxes(data, s, e, (ty, pos, sz, hdr) {
-        if (ty == 'mdia' || ty == 'minf' || ty == 'stbl' || ty == 'sinf' || ty == 'schi') {
+        if (ty == 'tkhd' && pos + hdr + 16 <= pos + sz) {
+          final version = data[pos + hdr];
+          final idOff = pos + hdr + (version == 1 ? 20 : 12);
+          if (idOff + 4 <= pos + sz) trackId = _u32(data, idOff);
+        } else if (ty == 'mdia' || ty == 'minf' || ty == 'stbl' || ty == 'sinf' || ty == 'schi') {
           walk(pos + hdr, pos + sz);
         } else if (ty == 'stsd' && pos + hdr + 8 <= pos + sz) {
           walk(pos + hdr + 8, pos + sz);
@@ -171,6 +177,7 @@ class Mp4CencDecryptor {
           if (origFormat != null) _putFourCc(data, pos + 4, origFormat!);
           if (sinfPos != null) _putFourCc(data, sinfPos! + 4, 'free');
         } else if (ty == 'tenc' && pos + hdr + 8 <= pos + sz) {
+          hasTenc = true;
           final v = data[pos + hdr + 7];
           if (v == 8 || v == 16) ivLen = v;
         } else if (ty == 'senc') {
@@ -229,7 +236,7 @@ class Mp4CencDecryptor {
         samples: samples,
       );
     }
-    return ivLen;
+    return (trackId: trackId, ivLen: hasTenc ? ivLen : null);
   }
 
   /// 就地解密 MP4 字节并返回明文 MP4 字节（失败或非加密时安全回落原字节）
@@ -238,6 +245,7 @@ class Mp4CencDecryptor {
     if (key.length != 16 || data.length < 16) return data;
 
     var defaultIvLen = 8;
+    final trackIvLens = <int, int>{};
     final moofs = <({int pos, int end})>[];
     final cipher = CTRStreamCipher(AESEngine());
 
@@ -245,7 +253,11 @@ class Mp4CencDecryptor {
       if (ty == 'moov') {
         _walkBoxes(data, pos + 8, pos + sz, (mTy, mPos, mSz, _) {
           if (mTy == 'trak') {
-            defaultIvLen = _processMoovTrak(data, mPos, mPos + mSz, cipher, key);
+            final info = _processMoovTrak(data, mPos, mPos + mSz, cipher, key);
+            if (info.ivLen != null) {
+              defaultIvLen = info.ivLen!;
+              if (info.trackId != null) trackIvLens[info.trackId!] = info.ivLen!;
+            }
           }
         });
       } else if (ty == 'moof') {
@@ -256,6 +268,7 @@ class Mp4CencDecryptor {
     for (final moof in moofs) {
       _walkBoxes(data, moof.pos + 8, moof.end, (ty, pos, sz, hdr) {
         if (ty != 'traf') return;
+        int? trackId;
         int baseDataOffset = moof.pos;
         int defaultSampleSize = 0;
         int? dataOffset;
@@ -264,8 +277,9 @@ class Mp4CencDecryptor {
         int sencEnd = 0;
 
         _walkBoxes(data, pos + hdr, pos + sz, (cTy, cPos, cSz, cHdr) {
-          if (cTy == 'tfhd' && cPos + cHdr + 4 <= cPos + cSz) {
+          if (cTy == 'tfhd' && cPos + cHdr + 8 <= cPos + cSz) {
             final flags = _u32(data, cPos + cHdr) & 0xFFFFFF;
+            trackId = _u32(data, cPos + cHdr + 4);
             var p = cPos + cHdr + 8;
             if ((flags & 0x01) != 0 && p + 8 <= cPos + cSz) {
               baseDataOffset = _u64(data, p);
@@ -298,11 +312,12 @@ class Mp4CencDecryptor {
             }
           } else if (cTy == 'senc') {
             sencPos = cPos;
-            sencEnd = cPos + sz;
+            sencEnd = cPos + cSz;
           }
         });
 
         if (sencPos == null || dataOffset == null || sampleSizes.isEmpty) return;
+        final activeIvLen = (trackId != null ? trackIvLens[trackId!] : null) ?? defaultIvLen;
         var curOffset = baseDataOffset + dataOffset!;
         final samples = <({int offset, int size})>[];
         for (final szItem in sampleSizes) {
@@ -315,7 +330,7 @@ class Mp4CencDecryptor {
           key: key,
           sencPos: sencPos!,
           sencEnd: sencEnd,
-          defaultIvLen: defaultIvLen,
+          defaultIvLen: activeIvLen,
           samples: samples,
         );
       });

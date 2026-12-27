@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../presentation/kit/workspace_kit_preview_sheet.dart';
 import '../../presentation/pages/market_page.dart';
+import '../kit/workspace_kit_models.dart';
 import '../../presentation/pages/rules/clipboard_media_action_dialog.dart';
 import '../../presentation/pages/rules/rule_import_group_selector.dart';
 import '../../presentation/pages/rules/rule_import_post_prompt.dart';
@@ -239,6 +241,15 @@ class RuleClipboardDetector {
       return null;
     }
 
+    final kit = WorkspaceKitCodec.tryDecode(text);
+    if (kit != null) {
+      return ClipboardRuleDetection(
+        rawText: text,
+        title: kit.name,
+        kindBadge: '开箱方案',
+      );
+    }
+
     final importService = RuleImportService.instance;
     if (importService.isRuleCommand(text) &&
         RuleCommandClassifier.canLocallyResolveClipboardCommand(text)) {
@@ -308,6 +319,20 @@ class RuleClipboardDetector {
       try {
         await ClipboardMediaActionDialog.promptAndHandle(
             context, detection.mediaLink!);
+      } finally {
+        _isDialogShowing = false;
+      }
+      return;
+    }
+
+    final decodedKit = WorkspaceKitCodec.tryDecode(detection.rawText);
+    if (decodedKit != null) {
+      _isDialogShowing = true;
+      try {
+        final res = await showWorkspaceKitPreviewDialog(context, decodedKit);
+        if (res != null && res.ok) {
+          await ClipboardImportCooldown.recordImported(detection.rawText);
+        }
       } finally {
         _isDialogShowing = false;
       }

@@ -26,7 +26,6 @@ class SmartProxyPolicy {
     'github.com',
     'githubusercontent.com',
     'api.github.com',
-    'mowen.mcccd.cc.cd',
     'workers.dev',
     'themoviedb.org',
     'tmdb.org',

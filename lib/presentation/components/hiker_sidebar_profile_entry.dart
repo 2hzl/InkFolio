@@ -8,8 +8,14 @@ import 'tv_focusable_card.dart';
 class HikerSidebarProfileEntry extends StatelessWidget {
   final VoidCallback onTap;
   final bool compact;
+  final bool showDevBadge;
 
-  const HikerSidebarProfileEntry({super.key, required this.onTap, this.compact = false});
+  const HikerSidebarProfileEntry({
+    super.key,
+    required this.onTap,
+    this.compact = false,
+    this.showDevBadge = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -100,6 +106,25 @@ class HikerSidebarProfileEntry extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (showDevBadge && signedIn)
+                        Container(
+                          key: const ValueKey('sidebar_dev_mode_badge'),
+                          margin: const EdgeInsets.only(left: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: colors.primary.withOpacity(0.14),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            'DEV',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: colors.primary,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
                       if (!compact)
                         Icon(Icons.chevron_right_rounded,
                             size: isTv ? 23 : 19, color: colors.onSurfaceVariant),

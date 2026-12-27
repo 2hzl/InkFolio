@@ -315,7 +315,6 @@ void main() {
         'sidebar_nav_more',
         'sidebar_nav_guide',
         'sidebar_nav_feedback',
-        'sidebar_nav_sponsor',
         'sidebar_nav_history',
       ]) {
         final finder = find.byKey(ValueKey(keyName));

@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import '../../../core/workbench/code_language.dart';
+import '../../../core/workbench/workbench_workspace_store.dart';
 import 'code_editor_actions.dart';
 import 'code_find_replace_bar.dart';
 import 'code_ide_panels.dart';
@@ -8,7 +8,8 @@ import 'code_syntax_controller.dart';
 
 /// 代码工作台核心编辑区（Tab + 面包屑操作 + 查找替换 + 行号槽 + 高亮编辑 + 快捷符号条）
 class CodeEditorPane extends StatelessWidget {
-  final CodeLanguage selectedLang;
+  final List<WorkbenchFile> openFiles;
+  final WorkbenchFile activeFile;
   final CodeSyntaxController controller;
   final UndoHistoryController undoController;
   final ScrollController editorScroll;
@@ -21,7 +22,11 @@ class CodeEditorPane extends StatelessWidget {
   final bool showFindReplace;
   final int matchCount;
   final int activeMatchIdx;
-  final ValueChanged<CodeLanguage> onSelectLanguage;
+  final ValueChanged<String> onSelectFile;
+  final ValueChanged<String>? onCloseFile;
+  final VoidCallback? onCreateFile;
+  final VoidCallback? onSaveLocalFile;
+  final VoidCallback? onExportLocalFile;
   final VoidCallback onToggleFindBar;
   final VoidCallback onFormatCode;
   final VoidCallback onCopyCode;
@@ -35,7 +40,8 @@ class CodeEditorPane extends StatelessWidget {
 
   const CodeEditorPane({
     super.key,
-    required this.selectedLang,
+    required this.openFiles,
+    required this.activeFile,
     required this.controller,
     required this.undoController,
     required this.editorScroll,
@@ -48,7 +54,11 @@ class CodeEditorPane extends StatelessWidget {
     required this.showFindReplace,
     required this.matchCount,
     required this.activeMatchIdx,
-    required this.onSelectLanguage,
+    required this.onSelectFile,
+    this.onCloseFile,
+    this.onCreateFile,
+    this.onSaveLocalFile,
+    this.onExportLocalFile,
     required this.onToggleFindBar,
     required this.onFormatCode,
     required this.onCopyCode,
@@ -71,8 +81,13 @@ class CodeEditorPane extends StatelessWidget {
     return Column(
       children: [
         IdeaEditorTabAndBreadcrumb(
-          selectedLang: selectedLang,
-          onSelectLanguage: onSelectLanguage,
+          openFiles: openFiles,
+          activeFile: activeFile,
+          onSelectFile: onSelectFile,
+          onCloseFile: onCloseFile,
+          onCreateFile: onCreateFile,
+          onSaveLocalFile: onSaveLocalFile,
+          onExportLocalFile: onExportLocalFile,
           undoController: undoController,
           findBarVisible: showFindReplace,
           onToggleFindBar: onToggleFindBar,

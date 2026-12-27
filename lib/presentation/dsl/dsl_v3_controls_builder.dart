@@ -33,9 +33,34 @@ class DslV3ControlsBuilder {
   }) {
     switch (node.type) {
       case 'ExtensionSlot':
+        final rawPropEvent = node.props['onEvent'];
+        final propEventActs = rawPropEvent is List
+            ? rawPropEvent
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+            : (rawPropEvent is Map
+                ? [Map<String, dynamic>.from(rawPropEvent)]
+                : const <Map<String, dynamic>>[]);
+        final namedEvents = node.events['onEvent']?.isNotEmpty == true
+            ? node.events['onEvent']!
+            : (node.events['slotEvent'] ?? const <Map<String, dynamic>>[]);
+        final eventActs = node.onChange.isNotEmpty
+            ? node.onChange
+            : (node.onClick.isNotEmpty
+                ? node.onClick
+                : (namedEvents.isNotEmpty ? namedEvents : propEventActs));
         return DslExtensionSlotWidget(
           hostAppId: hostAppId,
           props: props,
+          onSlotEvent: eventActs.isEmpty
+              ? null
+              : (eventName, payload) => onTrigger(
+                    eventActs,
+                    item: item,
+                    index: index,
+                    event: {...payload, 'payload': payload, 'name': eventName, 'event': eventName},
+                  ),
         );
       case 'TopTabs':
       case 'BottomNav':
@@ -101,13 +126,15 @@ class DslV3ControlsBuilder {
               }
             }
             final page = navItem?['page']?.toString().trim() ?? '';
-            if (page.isNotEmpty)
+            if (page.isNotEmpty) {
               actions.add({'type': 'navigate', 'page': page});
-            if (actions.isNotEmpty)
+            }
+            if (actions.isNotEmpty) {
               onTrigger(actions,
                   item: item,
                   index: index,
                   event: {'value': key, 'label': label});
+            }
           },
         );
 

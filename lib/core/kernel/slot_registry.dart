@@ -1,4 +1,6 @@
+import 'app_slot_host_scanner.dart';
 import 'contribution_models.dart';
+import 'slot_shortcut_codec.dart';
 import 'slot_when_evaluator.dart';
 
 /// 命名插槽、两层样式主题与 MCP 动态工具注册表
@@ -60,10 +62,13 @@ class SlotAndExtensionRegistry {
 
   final List<ContributedSlotDescriptor> _slots = [];
   final List<ContributedSlotDescriptor> _userMounts = [];
+  final List<DeclaredAppSlotMeta> _declaredAppSlots = [];
   final List<ContributedThemeDescriptor> _themes = [];
   final List<ContributedMcpToolDescriptor> _mcpTools = [];
   final Set<String> _disabledSlotKeys = {};
   final Map<String, int> _slotOrder = {};
+  final Map<String, String> _slotIconOverrides = {};
+  final Map<String, String> _slotShortcuts = {};
   final Set<String> _enabledVariantKeys = {};
   final Set<String> _disabledMcpKeys = {};
   String? _activeHomeSurfaceKey;
@@ -71,6 +76,88 @@ class SlotAndExtensionRegistry {
 
   String? get activeHomeSurfaceKey => _activeHomeSurfaceKey;
   String? get activeAudioBackgroundKey => _activeAudioBackgroundKey;
+  Map<String, String> get slotIconOverrides => Map.unmodifiable(_slotIconOverrides);
+  Map<String, String> get slotShortcuts => Map.unmodifiable(_slotShortcuts);
+
+  /// 获取插槽生效图标（用户自定义覆盖 > 作者声明默认）
+  String? effectiveIconOf(ContributedSlotDescriptor desc) =>
+      _slotIconOverrides[desc.uniqueKey] ?? desc.icon;
+
+  bool hasIconOverride(String uniqueKey) => _slotIconOverrides.containsKey(uniqueKey);
+
+  void setSlotIconOverride(String uniqueKey, String? icon) {
+    final clean = (icon ?? '').trim();
+    if (clean.isEmpty) {
+      _slotIconOverrides.remove(uniqueKey);
+    } else {
+      _slotIconOverrides[uniqueKey] = clean;
+    }
+  }
+
+  /// 获取插槽生效快捷键（用户绑定覆盖 > 作者声明默认；显式空串表示禁用）
+  String? effectiveShortcutOf(String uniqueKey, {String? authorDefault}) {
+    if (_slotShortcuts.containsKey(uniqueKey)) {
+      final raw = _slotShortcuts[uniqueKey]!.trim();
+      return raw.isEmpty ? null : SlotShortcutCodec.normalize(raw);
+    }
+    return SlotShortcutCodec.normalize(authorDefault);
+  }
+
+  /// 获取墨海浏览器全局开发者工具切换快捷键（默认 `F12`；显式空串表示禁用）
+  String? effectiveBrowserDevToolsShortcut() {
+    if (_slotShortcuts.containsKey(SlotShortcutCodec.browserDevToolsKey)) {
+      final raw = _slotShortcuts[SlotShortcutCodec.browserDevToolsKey]!.trim();
+      return raw.isEmpty ? null : SlotShortcutCodec.normalize(raw);
+    }
+    return SlotShortcutCodec.defaultBrowserDevToolsShortcut;
+  }
+
+  void setSlotShortcut(String uniqueKey, String? shortcut) {
+    final raw = (shortcut ?? '').trim();
+    if (raw.isEmpty) {
+      if (uniqueKey == SlotShortcutCodec.browserDevToolsKey) {
+        _slotShortcuts[uniqueKey] = '';
+      } else {
+        _slotShortcuts.remove(uniqueKey);
+      }
+      return;
+    }
+    final norm = SlotShortcutCodec.normalize(raw);
+    if (norm != null) _slotShortcuts[uniqueKey] = norm;
+  }
+
+  void resetBrowserDevToolsShortcut() =>
+      _slotShortcuts.remove(SlotShortcutCodec.browserDevToolsKey);
+
+  /// 查找快捷键是否与已有插槽或浏览器开发者工具默认键冲突
+  String? findShortcutConflict(String? rawShortcut, {String? excludeKey}) {
+    final norm = SlotShortcutCodec.normalize(rawShortcut);
+    if (norm == null) return null;
+    if (excludeKey != SlotShortcutCodec.browserDevToolsKey &&
+        effectiveBrowserDevToolsShortcut() == norm) {
+      return SlotShortcutCodec.browserDevToolsKey;
+    }
+    for (final s in allRegisteredSlots) {
+      if (s.uniqueKey == excludeKey) continue;
+      if (effectiveShortcutOf(s.uniqueKey, authorDefault: s.shortcut) == norm) {
+        return s.uniqueKey;
+      }
+    }
+    for (final entry in _slotShortcuts.entries) {
+      if (entry.key == excludeKey || entry.key == SlotShortcutCodec.browserDevToolsKey) continue;
+      if (SlotShortcutCodec.normalize(entry.value) == norm) return entry.key;
+    }
+    return null;
+  }
+
+  /// 根据 `uniqueKey` 查询可读名称（冲突提示使用）
+  String shortcutOwnerLabel(String uniqueKey) {
+    if (uniqueKey == SlotShortcutCodec.browserDevToolsKey) return '浏览器开发者工具（默认切换）';
+    for (final s in allRegisteredSlots) {
+      if (s.uniqueKey == uniqueKey) return s.label.isNotEmpty ? s.label : s.providerId;
+    }
+    return uniqueKey;
+  }
 
   void setActiveHomeSurface(String? uniqueKey) {
     final clean = uniqueKey?.trim();
@@ -119,9 +206,13 @@ class SlotAndExtensionRegistry {
     for (final s in bundle.slots) {
       if (acceptsSlotName(s.slot)) _slots.add(s);
     }
+    _declaredAppSlots.addAll(bundle.declaredAppSlots);
     _themes.addAll(bundle.themes);
     _mcpTools.addAll(bundle.mcpTools);
   }
+
+  List<DeclaredAppSlotMeta> get declaredAppSlots =>
+      List.unmodifiable(_declaredAppSlots);
 
   void setUserMounts(List<ContributedSlotDescriptor> mounts) {
     _userMounts
@@ -134,6 +225,7 @@ class SlotAndExtensionRegistry {
 
   void unregisterByProvider(String providerId) {
     _slots.removeWhere((s) => s.providerId == providerId);
+    _declaredAppSlots.removeWhere((d) => d.appId == providerId);
     _themes.removeWhere((t) => t.providerId == providerId);
     _mcpTools.removeWhere((m) => m.providerId == providerId);
   }
@@ -225,6 +317,8 @@ class SlotAndExtensionRegistry {
   Map<String, dynamic> exportAssembly() => {
         'disabledSlots': _disabledSlotKeys.toList()..sort(),
         'slotOrder': Map<String, int>.from(_slotOrder),
+        'slotIcons': Map<String, String>.from(_slotIconOverrides),
+        'slotShortcuts': Map<String, String>.from(_slotShortcuts),
         'enabledVariants': _enabledVariantKeys.toList()..sort(),
         'disabledMcp': _disabledMcpKeys.toList()..sort(),
         'activeHomeSurface': _activeHomeSurfaceKey,
@@ -234,6 +328,8 @@ class SlotAndExtensionRegistry {
   void importAssembly(Map<String, dynamic> raw) {
     _disabledSlotKeys.clear();
     _slotOrder.clear();
+    _slotIconOverrides.clear();
+    _slotShortcuts.clear();
     _enabledVariantKeys.clear();
     _disabledMcpKeys.clear();
     if (raw.containsKey('activeHomeSurface')) {
@@ -255,15 +351,37 @@ class SlotAndExtensionRegistry {
         if (n != null) _slotOrder['$k'] = n;
       });
     }
+    if (raw['slotIcons'] is Map) {
+      (raw['slotIcons'] as Map).forEach((k, v) {
+        final s = '$v'.trim();
+        if (s.isNotEmpty) _slotIconOverrides['$k'] = s;
+      });
+    }
+    if (raw['slotShortcuts'] is Map) {
+      (raw['slotShortcuts'] as Map).forEach((k, v) {
+        final key = '$k'.trim();
+        final s = '$v'.trim();
+        if (key.isEmpty) return;
+        if (s.isEmpty && key == SlotShortcutCodec.browserDevToolsKey) {
+          _slotShortcuts[key] = '';
+        } else {
+          final norm = SlotShortcutCodec.normalize(s);
+          if (norm != null) _slotShortcuts[key] = norm;
+        }
+      });
+    }
   }
 
   void clearAllForTest() {
     _slots.clear();
     _userMounts.clear();
+    _declaredAppSlots.clear();
     _themes.clear();
     _mcpTools.clear();
     _disabledSlotKeys.clear();
     _slotOrder.clear();
+    _slotIconOverrides.clear();
+    _slotShortcuts.clear();
     _enabledVariantKeys.clear();
     _disabledMcpKeys.clear();
     _activeHomeSurfaceKey = null;

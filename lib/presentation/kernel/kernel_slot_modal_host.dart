@@ -8,6 +8,8 @@ Future<void> showKernelSlotModal(
   required ContributedSlotDescriptor slot,
   required String title,
   required String entryPage,
+  Map<String, dynamic> initialContext = const {},
+  bool subscribePlayerContext = false,
 }) {
   final modalSlot = ContributedSlotDescriptor(
     id: slot.id,
@@ -65,6 +67,8 @@ Future<void> showKernelSlotModal(
               Expanded(
                 child: DslSidebarPanelHost(
                   slot: modalSlot,
+                  initialContext: initialContext,
+                  subscribePlayerContext: subscribePlayerContext,
                   onCloseSidebar: () => Navigator.of(dialogCtx).pop(),
                 ),
               ),

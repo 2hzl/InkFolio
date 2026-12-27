@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import '../../core/dsl/role_call_trace_hub.dart';
 import '../../core/kernel/contribution_registry.dart';
 import '../../core/toolkits/dsl_app_capability_binding_store.dart';
 import '../../core/toolkits/dsl_capability_install_helper.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../dsl/dsl_editorial_theme_scope.dart';
 import 'dsl_capability_providers_widgets.dart';
+import 'role_call_trace_dialog.dart';
 
 /// 内置按小程序隔离的双分区能力组件 (`type: "CapabilityProviders"`)
 class DslCapabilityProvidersPanel extends StatefulWidget {
@@ -81,6 +83,23 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
     }
   }
 
+  Future<void> _toggleDependencyRole(DependencyPluginItem plugin, String role, bool enabled) async {
+    final busyId = '${plugin.resolvedAppId}::$role';
+    setState(() => _busyKey = busyId);
+    try {
+      await DslCapabilityInstallHelper.toggleDependencyRoleForHost(
+        widget.appId,
+        plugin.resolvedAppId,
+        role,
+        enabled,
+        allRoles: plugin.rolesProvided,
+      );
+      widget.onCapabilityMutated?.call();
+    } finally {
+      if (mounted) setState(() => _busyKey = null);
+    }
+  }
+
   Future<void> _installPlugin(DependencyPluginItem plugin) async {
     final key = plugin.resolvedAppId.isNotEmpty ? plugin.resolvedAppId : plugin.requirement.role;
     setState(() => _busyKey = 'install:$key');
@@ -95,6 +114,23 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
         return;
       }
       if (!mounted) return;
+      if (res.needsBindRepo) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(res.message),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 6),
+            action: SnackBarAction(
+              label: '前往规则仓库',
+              textColor: Colors.white,
+              onPressed: () {
+                DslCapabilityInstallHelper.openMarket(context);
+              },
+            ),
+          ),
+        );
+        return;
+      }
       final imported = await DslCapabilityInstallHelper.showQuickImportDialog(
         context,
         targetRequirement: plugin.requirement,
@@ -217,6 +253,17 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: theme.colorScheme.onSurface),
             ),
           ),
+          AnimatedBuilder(
+            animation: RoleCallTraceHub.instance,
+            builder: (_, __) {
+              final count = RoleCallTraceHub.instance.entriesForHost(widget.appId).length;
+              return IconButton(
+                tooltip: count > 0 ? '调用日志（$count）' : '调用日志',
+                onPressed: () => RoleCallTraceDialog.show(context, hostAppId: widget.appId),
+                icon: Icon(Icons.receipt_long_rounded, size: 20, color: theme.colorScheme.onSurface),
+              );
+            },
+          ),
           if (allowQuickInstall)
             IconButton(
               tooltip: '导入外部组件',
@@ -293,10 +340,14 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
               plugin: plugins[i],
               allowToggle: allowToggle,
               allowQuickInstall: allowQuickInstall,
-              busy: _busyKey == plugins[i].resolvedAppId || _busyKey == 'install:${plugins[i].resolvedAppId}' || _busyKey == 'install:${plugins[i].requirement.role}',
+              busy: _busyKey == plugins[i].resolvedAppId ||
+                  _busyKey == 'install:${plugins[i].resolvedAppId}' ||
+                  _busyKey == 'install:${plugins[i].requirement.role}' ||
+                  (_busyKey != null && _busyKey!.startsWith('${plugins[i].resolvedAppId}::')),
               onInstall: () => _installPlugin(plugins[i]),
               onOpen: () => widget.onOpenProvider(plugins[i].resolvedAppId),
               onToggle: (v) => _toggleDependency(plugins[i], v),
+              onToggleRole: (role, enabled) => _toggleDependencyRole(plugins[i], role, enabled),
             ),
           ],
         ],

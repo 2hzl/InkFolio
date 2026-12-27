@@ -150,11 +150,10 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
     final theme = Theme.of(context);
     final audio = widget.audio;
     if (audio.isLiveRadio) return RadioLiveIndicatorBar(audio: audio);
+    final hasDuration = audio.duration.inSeconds > 0;
     final currentSec =
         _isSeeking ? _seekingSeconds : audio.position.inSeconds.toDouble();
-    final totalSec = audio.duration.inSeconds > 0
-        ? audio.duration.inSeconds.toDouble()
-        : 1.0;
+    final totalSec = hasDuration ? audio.duration.inSeconds.toDouble() : 1.0;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -183,13 +182,13 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
               }
               if (key == LogicalKeyboardKey.arrowLeft) {
                 if (!_blockAudioIfTogetherMemberLocked(context)) {
-                  audio.seek(audio.position - const Duration(seconds: 10));
+                  audio.seekStepSeconds(-10);
                 }
                 return KeyEventResult.handled;
               }
               if (key == LogicalKeyboardKey.arrowRight) {
                 if (!_blockAudioIfTogetherMemberLocked(context)) {
-                  audio.seek(audio.position + const Duration(seconds: 10));
+                  audio.seekStepSeconds(10);
                 }
                 return KeyEventResult.handled;
               }
@@ -213,19 +212,25 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
                         const RoundSliderOverlayShape(overlayRadius: 14),
                   ),
                   child: Slider(
-                    value: currentSec.clamp(0.0, totalSec),
+                    value: hasDuration ? currentSec.clamp(0.0, totalSec) : 0.0,
                     max: totalSec,
-                    onChangeStart: (val) => setState(() {
-                      _isSeeking = true;
-                      _seekingSeconds = val;
-                    }),
-                    onChanged: (val) => setState(() => _seekingSeconds = val),
-                    onChangeEnd: (val) {
-                      if (!_blockAudioIfTogetherMemberLocked(context)) {
-                        audio.seek(Duration(seconds: val.toInt()));
-                      }
-                      setState(() => _isSeeking = false);
-                    },
+                    onChangeStart: hasDuration
+                        ? (val) => setState(() {
+                              _isSeeking = true;
+                              _seekingSeconds = val;
+                            })
+                        : null,
+                    onChanged: hasDuration
+                        ? (val) => setState(() => _seekingSeconds = val)
+                        : null,
+                    onChangeEnd: hasDuration
+                        ? (val) {
+                            if (!_blockAudioIfTogetherMemberLocked(context)) {
+                              audio.seek(Duration(seconds: val.toInt()));
+                            }
+                            setState(() => _isSeeking = false);
+                          }
+                        : null,
                   ),
                 ),
               ),
@@ -241,7 +246,7 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
                   style: TextStyle(fontSize: 12, color: theme.hintColor),
                 ),
                 Text(
-                  _formatDuration(audio.duration),
+                  hasDuration ? _formatDuration(audio.duration) : '--:--',
                   style: TextStyle(fontSize: 12, color: theme.hintColor),
                 ),
               ],

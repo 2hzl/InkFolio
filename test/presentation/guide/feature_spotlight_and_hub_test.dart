@@ -22,10 +22,13 @@ void main() {
         isOfflineOnly: false,
       );
       expect(onlineSidebar.any((s) => s.id == 'sidebar_profile'), isTrue);
-      expect(onlineSidebar.any((s) => s.id == 'sidebar_checkin'), isTrue);
-      expect(onlineSidebar.any((s) => s.id == 'sidebar_nav_invite'), isTrue);
+      expect(onlineSidebar.any((s) => s.id == 'sidebar_nav_history'), isTrue);
+      expect(onlineSidebar.any((s) => s.id == 'sidebar_nav_apps'), isTrue);
       expect(onlineSidebar.any((s) => s.id == 'sidebar_apps_list'), isTrue);
+      expect(onlineSidebar.any((s) => s.id == 'sidebar_nav_guide'), isTrue);
       expect(onlineSidebar.any((s) => s.id == 'sidebar_nav_settings'), isTrue);
+      expect(onlineSidebar.any((s) => s.id == 'sidebar_nav_sources'), isFalse);
+      expect(onlineSidebar.any((s) => s.id == 'sidebar_nav_capabilities'), isFalse);
 
       final offlineSidebar = FeatureGuideScripts.stepsForChapter(
         GuideChapter.sidebarGuide,

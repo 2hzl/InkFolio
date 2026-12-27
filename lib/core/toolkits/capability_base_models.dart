@@ -2,9 +2,11 @@ import '../../domain/models/rule.dart';
 
 /// 标准化能力底座索引键（兼容 `tool:slug` 与纯 `slug`）
 String normalizeCapabilityKey(String raw) {
-  final t = raw.trim();
+  var t = raw.trim();
   if (t.isEmpty) return '';
-  return t.contains(':') ? t.split(':').last.trim() : t;
+  if (t.contains(':')) t = t.split(':').last.trim();
+  if (t.startsWith('deepapp_')) t = t.substring('deepapp_'.length).trim();
+  return t;
 }
 
 /// 持久化登记的能力底座条目

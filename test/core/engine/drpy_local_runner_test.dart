@@ -182,4 +182,137 @@ export default {
     final stillB = await DrpyLocalRunner.instance.callMethod(sourceId: 'src_b', method: 'action', args: ['get'], normalize: false);
     expect(stillB['result'], 'VAL_B');
   });
+
+  test('经典声明式 drpy2 var rule = {...} 无需外置 drpy2.min.js 直跑五阶段', () async {
+    DrpyLocalRunner.instance.debugAsyncHttpOverride = (req) async {
+      final url = '${req['url'] ?? ''}';
+      if (url.contains('/detail/')) {
+        return {
+          'code': 200,
+          'status': 200,
+          'headers': {},
+          'content': '''
+<html><body>
+  <h1>云海纪元</h1>
+  <div class="info">科幻</div>
+  <img class="poster" src="/p/9.jpg">
+  <p class="desc">连载中</p>
+  <p class="intro">一段星际旅程</p>
+  <div class="tab"><span>主线</span></div>
+  <ul class="eps"><li><a href="/play/9-1">第1集</a></li><li><a href="/play/9-2">第2集</a></li></ul>
+</body></html>'''
+        };
+      }
+      return {
+        'code': 200,
+        'status': 200,
+        'headers': {},
+        'content': '''
+<html><body>
+  <ul class="cards">
+    <li><a href="/detail/9" title="云海纪元"><img src="/p/9.jpg"></a><span class="note">HD</span></li>
+  </ul>
+</body></html>'''
+      };
+    };
+
+    const declarativeRule = r'''
+var rule = {
+  title: '演示规则',
+  host: 'https://demo.local',
+  homeUrl: '/home',
+  url: '/list/fyclass/[firstPage=p1]page-fypage',
+  searchUrl: '/search?wd=**&pg=fypage',
+  class_name: '电影&剧集',
+  class_url: '1&2',
+  '推荐': 'ul.cards&&li;a&&title;img&&src;span.note&&Text;a&&href',
+  '一级': 'ul.cards&&li;a&&title;img&&src;span.note&&Text;a&&href',
+  '二级': {
+    title: 'h1&&Text;div.info&&Text',
+    img: 'img.poster&&src',
+    desc: 'p.desc&&Text',
+    content: 'p.intro&&Text',
+    tabs: 'div.tab&&span',
+    lists: 'ul.eps&&li'
+  },
+  '搜索': '*',
+  lazy: function (input) {
+    return { parse: 0, url: input + '.m3u8' };
+  }
+};
+''';
+
+    final loaded = await DrpyLocalRunner.instance.loadSource(
+      sourceId: 'drpy_decl_1',
+      sourceCodeOverride: declarativeRule,
+    );
+    expect(loaded['ok'], isTrue, reason: 'declarative load failed: $loaded');
+
+    final home = await DrpyLocalRunner.instance.callMethod(sourceId: 'drpy_decl_1', method: 'home');
+    expect(home['ok'], isTrue);
+    expect((home['data']['class'] as List).length, 2);
+    expect((home['data']['list'] as List).first['vod_name'], '云海纪元');
+    expect((home['data']['list'] as List).first['vod_pic'], 'https://demo.local/p/9.jpg');
+
+    final cat = await DrpyLocalRunner.instance.callMethod(sourceId: 'drpy_decl_1', method: 'category', args: ['1', 1, true, {}]);
+    expect(cat['ok'], isTrue);
+    expect((cat['data']['list'] as List).first['vod_id'], 'https://demo.local/detail/9');
+
+    final detail = await DrpyLocalRunner.instance.callMethod(sourceId: 'drpy_decl_1', method: 'detail', args: ['/detail/9']);
+    expect(detail['ok'], isTrue);
+    final vod = (detail['data']['list'] as List).first as Map;
+    expect(vod['vod_name'], '云海纪元');
+    expect(vod['vod_play_from'], '主线');
+    expect('${vod['vod_play_url']}', contains('第1集\$https://demo.local/play/9-1'));
+
+    final search = await DrpyLocalRunner.instance.callMethod(sourceId: 'drpy_decl_1', method: 'search', args: ['云海', false, 1]);
+    expect(search['ok'], isTrue);
+    expect((search['data']['list'] as List).first['vod_name'], '云海纪元');
+
+    final play = await DrpyLocalRunner.instance.callMethod(sourceId: 'drpy_decl_1', method: 'player', args: ['主线', 'https://demo.local/play/9-1', []]);
+    expect(play['ok'], isTrue);
+    expect(play['data']['url'], 'https://demo.local/play/9-1.m3u8');
+
+    final invalid = await DrpyLocalRunner.instance.loadSource(
+      sourceId: 'drpy_invalid',
+      sourceCodeOverride: 'var foo = 123;',
+    );
+    expect(invalid['ok'], isFalse);
+    expect('${invalid['error']}', contains('var rule'));
+  });
+
+  test('声明式 drpy2 详情 lists 支持仅含 #id 的多线路展开', () async {
+    DrpyLocalRunner.instance.debugAsyncHttpOverride = (req) async => {
+          'code': 200,
+          'status': 200,
+          'headers': {},
+          'content': '''
+<html><body>
+  <h1>多线路剧</h1>
+  <div class="tab"><span>A线</span><span>B线</span></div>
+  <div class="line-0"><a href="/play/a1">A第1集</a></div>
+  <div class="line-1"><a href="/play/b1">B第1集</a></div>
+</body></html>'''
+        };
+
+    const multiLineRule = r'''
+var rule = {
+  title: '多线路测试',
+  host: 'https://demo.local',
+  '二级': {
+    title: 'h1&&Text',
+    tabs: 'div.tab&&span',
+    lists: 'div.line-#id&&a'
+  }
+};
+''';
+    final loaded = await DrpyLocalRunner.instance.loadSource(sourceId: 'drpy_hash_id', sourceCodeOverride: multiLineRule);
+    expect(loaded['ok'], isTrue, reason: '$loaded');
+    final detail = await DrpyLocalRunner.instance.callMethod(sourceId: 'drpy_hash_id', method: 'detail', args: ['/d/1']);
+    expect(detail['ok'], isTrue);
+    final vod = (detail['data']['list'] as List).first as Map;
+    expect(vod['vod_play_from'], r'A线$$$B线');
+    expect('${vod['vod_play_url']}', contains('A第1集\$https://demo.local/play/a1'));
+    expect('${vod['vod_play_url']}', contains('B第1集\$https://demo.local/play/b1'));
+  });
 }

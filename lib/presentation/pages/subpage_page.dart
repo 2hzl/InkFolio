@@ -76,11 +76,17 @@ class _SubpagePageState extends State<SubpagePage> {
   String _pageTitle = '';
   String? _subpageColType;
   late String _activeUrl;
+  final ScrollController _scrollController = ScrollController();
+  int _currentPage = 1, _pageEpoch = 0;
+  bool _isLoadingMore = false, _hasMore = true;
+  String? _cachedSubpageCode;
+  Map<String, dynamic>? _cachedPageParams;
 
   @override
   void initState() {
     super.initState();
     _activeUrl = widget.targetUrl ?? 'hiker://page/${widget.subpagePath}';
+    _scrollController.addListener(_handleSubpageScroll);
     _pageTitle = PageTitleResolver.resolve(
       item: widget.parentItem,
       targetUrl: _activeUrl,
@@ -110,6 +116,7 @@ class _SubpagePageState extends State<SubpagePage> {
       ]);
     }
     HikerUiActionBatcher.disposeFor(this);
+    _scrollController.dispose();
     _jsEngine?.dispose();
     super.dispose();
   }
@@ -122,8 +129,8 @@ class _SubpagePageState extends State<SubpagePage> {
           [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     }
     setState(() {
-      _isLoading = true;
-      _errorMessage = null;
+      _isLoading = true; _errorMessage = null;
+      _currentPage = 1; _isLoadingMore = false; _hasMore = true; _pageEpoch++;
     });
 
     final (effectiveRule, missingTargetRule) = await _resolveEffectiveRule();
@@ -284,10 +291,11 @@ class _SubpagePageState extends State<SubpagePage> {
 
       // 2. 在沙箱中执行该子页面专属代码 (统一剥离 .js:、js:、*js: 等前缀)
       final cleanCode = HikerJsEngine.cleanJsCodePrefix(code);
-      debugPrint(
-          '[SubpagePage] 执行子页面规则, code 长度: ${cleanCode.length}, 预览: ${cleanCode.length > 80 ? cleanCode.substring(0, 80) : cleanCode}');
+      _cachedSubpageCode = cleanCode;
+      _cachedPageParams = pageParams;
+      final epoch = _pageEpoch;
       final resultItems = await engine.executeCode(cleanCode);
-      if (!mounted || _jsEngine != engine) return;
+      if (!mounted || _jsEngine != engine || epoch != _pageEpoch) return;
       debugPrint('[SubpagePage] 子页面规则执行完成, 产出条目数: ${resultItems.length}');
 
       if (mounted) {
@@ -453,6 +461,7 @@ class _SubpagePageState extends State<SubpagePage> {
     return RefreshIndicator(
       onRefresh: _initSubpage,
       child: ColTypeSliverBuilder.buildPortalScrollView(
+        controller: _scrollController,
         horizontalPadding: isTv ? 24.0 : (isExpanded ? 24.0 : 12.0),
         verticalPadding: 8,
         maxWidth: isTv ? 1680.0 : double.infinity,
@@ -461,6 +470,7 @@ class _SubpagePageState extends State<SubpagePage> {
         items: displayItems,
         onItemTap: _handleSubpageItemTap,
         onPlayMedia: _playDetectedMedia,
+        footer: _buildPaginationFooter(context),
       ),
     );
   }

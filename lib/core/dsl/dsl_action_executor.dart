@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../kernel/host_slot_context_hub.dart';
 import '../player/player_launch_guard.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
@@ -160,6 +161,9 @@ class DslActionExecutor {
       } else if (type == 'setAppState' && act['patch'] is Map) {
         workingAppState = {...workingAppState, ...Map<String, dynamic>.from(act['patch'])};
         onAppStateUpdated?.call(workingAppState);
+      } else if (type == 'slotEmit') {
+        final payload = act['payload'] is Map ? Map<String, dynamic>.from(act['payload']) : <String, dynamic>{'value': act['payload']};
+        HostSlotContextHub.instance.emitToChannel(route['__slotEventChannel']?.toString(), '${act['event'] ?? act['name'] ?? 'message'}', payload);
       } else if (type == 'parallel' && rawAct['actions'] is List) {
         final subActs = (rawAct['actions'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         workingState = await DslV2ActionHelper.executeParallel(

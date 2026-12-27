@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import '../../domain/models/rule.dart';
+import 'cloud_sync_doc_models.dart';
 
 /// 规则云端同步互斥状态（6 态，避免死锁与重转循环）
 enum RuleSyncState {
@@ -148,9 +149,9 @@ class SyncShortcutEntry {
         webdavBackedUp: json['webdavBackedUp'] == true,
         pinned: json['pinned'] == true,
         recoveredOnce: json['recoveredOnce'] == true,
-        lastUsedAt: (json['lastUsedAt'] as num?)?.toInt() ?? 0,
-        evictedAt: (json['evictedAt'] as num?)?.toInt() ?? 0,
-        updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+        lastUsedAt: CloudSyncDocCodec.asInt(json['lastUsedAt']),
+        evictedAt: CloudSyncDocCodec.asInt(json['evictedAt']),
+        updatedAt: CloudSyncDocCodec.asInt(json['updatedAt']),
       );
 }
 
@@ -240,6 +241,36 @@ class SyncShortcutClassifier {
       return previous;
     }
 
+    // 隐私与敏感查询参数门禁优先级高于「已同步防重转」缓存短路
+    final effCode = (originCode ?? previous?.originCode ?? '').trim();
+    final effKind = (originKind ?? previous?.originKind ?? 'none').trim();
+    if (userMarkedLocalOnly) {
+      return SyncShortcutEntry(
+        key: key,
+        title: rule.title,
+        contentHash: hash,
+        state: RuleSyncState.localOnly,
+        reason: RuleSyncReason.noRef,
+        pinned: previous?.pinned ?? false,
+        lastUsedAt: previous?.lastUsedAt ?? now,
+        updatedAt: now,
+      );
+    }
+
+    if (userMarkedPrivate || (effCode.isNotEmpty && hasSensitiveQueryParam(effCode))) {
+      return SyncShortcutEntry(
+        key: key,
+        title: rule.title,
+        contentHash: hash,
+        state: RuleSyncState.localOnly,
+        reason: RuleSyncReason.privateOnly,
+        webdavBackedUp: hasWebDav && (previous?.webdavBackedUp ?? false),
+        pinned: previous?.pinned ?? false,
+        lastUsedAt: previous?.lastUsedAt ?? now,
+        updatedAt: now,
+      );
+    }
+
     // 2. 已同步防重转门禁：hash 未变且已有有效引用，直接复用
     if (previous != null &&
         previous.state == RuleSyncState.syncedRef &&
@@ -255,33 +286,6 @@ class SyncShortcutClassifier {
       return previous.copyWith(
         title: rule.title,
         webdavBackedUp: hasWebDav ? previous.webdavBackedUp : false,
-      );
-    }
-
-    if (userMarkedLocalOnly) {
-      return SyncShortcutEntry(
-        key: key,
-        title: rule.title,
-        contentHash: hash,
-        state: RuleSyncState.localOnly,
-        reason: RuleSyncReason.noRef,
-        pinned: previous?.pinned ?? false,
-        lastUsedAt: previous?.lastUsedAt ?? now,
-        updatedAt: now,
-      );
-    }
-
-    if (userMarkedPrivate) {
-      return SyncShortcutEntry(
-        key: key,
-        title: rule.title,
-        contentHash: hash,
-        state: RuleSyncState.localOnly,
-        reason: RuleSyncReason.privateOnly,
-        webdavBackedUp: hasWebDav && (previous?.webdavBackedUp ?? false),
-        pinned: previous?.pinned ?? false,
-        lastUsedAt: previous?.lastUsedAt ?? now,
-        updatedAt: now,
       );
     }
 
@@ -316,22 +320,6 @@ class SyncShortcutClassifier {
     }
 
     // 5. 自带有效来源引用（dccloud:// / market / sub_url / 原短口令）直接复用，0 次转码
-    // 若来源 URL 含私密查询参数（token/key/secret/pwd/sign/cookie 等），严禁明文上云
-    final effCode = (originCode ?? previous?.originCode ?? '').trim();
-    final effKind = (originKind ?? previous?.originKind ?? 'none').trim();
-    if (effCode.isNotEmpty && hasSensitiveQueryParam(effCode)) {
-      return SyncShortcutEntry(
-        key: key,
-        title: rule.title,
-        contentHash: hash,
-        state: RuleSyncState.localOnly,
-        reason: RuleSyncReason.privateOnly,
-        webdavBackedUp: hasWebDav && (previous?.webdavBackedUp ?? false),
-        pinned: previous?.pinned ?? false,
-        lastUsedAt: previous?.lastUsedAt ?? now,
-        updatedAt: now,
-      );
-    }
     if (effCode.isNotEmpty && effKind != 'none') {
       return SyncShortcutEntry(
         key: key,
@@ -378,8 +366,15 @@ class SyncShortcutClassifier {
         continue;
       }
       final prev = merged[e.key];
-      if (prev == null || e.updatedAt >= prev.updatedAt) {
+      if (prev == null) {
         merged[e.key] = e;
+      } else if (e.updatedAt > prev.updatedAt) {
+        merged[e.key] = e.copyWith(
+          evictedAt: e.evictedAt >= prev.evictedAt ? e.evictedAt : prev.evictedAt,
+          webdavBackedUp: prev.webdavBackedUp || e.webdavBackedUp,
+          recoveredOnce: prev.recoveredOnce || e.recoveredOnce,
+          reason: (e.state == prev.state && e.reason == RuleSyncReason.none) ? prev.reason : e.reason,
+        );
       }
     }
     return merged.values.toList()
@@ -400,7 +395,7 @@ class SyncShortcutClassifier {
           ? '${raw['id']}'.trim()
           : '$ruleTitle::$detailUrl';
       if (id.isEmpty || id == '::') continue;
-      final updatedAt = (raw['updatedAt'] as num?)?.toInt() ?? 0;
+      final updatedAt = CloudSyncDocCodec.asInt(raw['updatedAt']);
       final pic = '${raw['picUrl'] ?? ''}'.trim();
       final safePic = (pic.length <= maxPicUrlLength &&
               (pic.startsWith('http://') || pic.startsWith('https://')))
@@ -414,19 +409,19 @@ class SyncShortcutClassifier {
         'detailUrl': detailUrl,
         if (safePic.isNotEmpty) 'picUrl': safePic,
         'mediaType': '${raw['mediaType'] ?? 'video'}',
-        'progressMs': (raw['progressMs'] as num?)?.toInt() ?? 0,
-        'durationMs': (raw['durationMs'] as num?)?.toInt() ?? 0,
+        'progressMs': CloudSyncDocCodec.asInt(raw['progressMs']),
+        'durationMs': CloudSyncDocCodec.asInt(raw['durationMs']),
         'updatedAt': updatedAt,
       };
       final prev = dedup[id];
-      final prevTs = (prev?['updatedAt'] as num?)?.toInt() ?? 0;
+      final prevTs = CloudSyncDocCodec.asInt(prev?['updatedAt']);
       if (prev == null || updatedAt >= prevTs) {
         dedup[id] = normalized;
       }
     }
     final list = dedup.values.toList()
-      ..sort((a, b) => ((b['updatedAt'] as num?)?.toInt() ?? 0)
-          .compareTo((a['updatedAt'] as num?)?.toInt() ?? 0));
+      ..sort((a, b) => CloudSyncDocCodec.asInt(b['updatedAt'])
+          .compareTo(CloudSyncDocCodec.asInt(a['updatedAt'])));
     return list.length > limit ? list.sublist(0, limit) : list;
   }
 }

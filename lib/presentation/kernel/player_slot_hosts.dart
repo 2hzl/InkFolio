@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
+import '../../core/kernel/custom_slot_models.dart';
+import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/slot_mount_models.dart';
+import 'domain_custom_slots_host.dart';
 import 'slot_carrier_host.dart';
 import 'player_panel_controller.dart';
 
@@ -191,19 +194,41 @@ class PlayerSidePanelToggleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final listenable = Listenable.merge([
+      ContributionRegistry.instance,
+      UserCustomSlotStore.instance,
+    ]);
     return AnimatedBuilder(
-      animation: ContributionRegistry.instance,
+      animation: listenable,
       builder: (context, _) {
-        final slots = ContributionRegistry.instance.extensions
-            .resolveSlot('player.sidePanel', evalContext: evalContext);
+        final ext = ContributionRegistry.instance.extensions;
+        final mediaType = '${evalContext['mediaType'] ?? 'video'}'.trim();
+        final customDomain = mediaType == 'audio'
+            ? CustomSlotDomainKey.audioPlayer
+            : CustomSlotDomainKey.videoPlayer;
+        final seen = <String>{};
+        final slots = <ContributedSlotDescriptor>[];
+        for (final item in [
+          ...ext.resolveSlot('player.sidePanel', evalContext: evalContext),
+          ...resolveEnabledDomainCustomMounts(customDomain, evalContext: evalContext),
+        ]) {
+          if (seen.add(item.uniqueKey)) slots.add(item);
+        }
+        slots.sort((a, b) => ext
+            .effectiveOrderOf(a.uniqueKey, a.order)
+            .compareTo(ext.effectiveOrderOf(b.uniqueKey, b.order)));
         if (slots.isEmpty) return const SizedBox.shrink();
+        final mergedContext = <String, dynamic>{
+          ...evalContext,
+          'host': HostSlotContextHub.instance.buildHostSnapshot(),
+        };
         return IconButton(
           icon: Icon(Icons.view_sidebar_outlined, color: foregroundColor, size: size),
           tooltip: '扩展侧栏',
           onPressed: () => PlayerSlotPresentationController.instance.toggleSidePanel(
             context,
             slots: slots,
-            readOnlyContext: evalContext,
+            readOnlyContext: mergedContext,
             compactFallback: (ctx, list, data) => PlayerSidePanelSheet.show(
               ctx,
               slots: list,
@@ -335,7 +360,10 @@ class _PlayerSidePanelSheetState extends State<PlayerSidePanelSheet> {
         Expanded(
           child: SlotCarrierHost(
             descriptor: active,
-            readOnlyContext: widget.readOnlyContext,
+            readOnlyContext: {
+              'host': HostSlotContextHub.instance.buildHostSnapshot(),
+              ...widget.readOnlyContext,
+            },
           ),
         ),
       ],

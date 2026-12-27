@@ -24,7 +24,8 @@ final Map<String, dynamic> dslContractCatalog = jsonDecode(r'''{
     "audio-search",
     "audio-resolver",
     "audiobook-source",
-    "system-utility"
+    "system-utility",
+    "browser-provider"
   ],
   "outputs": {
     "RuntimeInvocationResult": {

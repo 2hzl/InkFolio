@@ -32,6 +32,8 @@ void main() {
   tearDown(() async {
     LocalMediaProxyRelayCache.clear();
     RuleKeyVaultService.instance.debugFetchOverride = null;
+    RuleKeyVaultService.instance.debugSourcesOverride = null;
+    RuleKeyVaultService.instance.debugActiveRepoUrlProvider = null;
     WarmPlayerSlot.instance.debugFactoryOverride = null;
     WarmPlayerSlot.instance.clear();
     await LocalMediaProxyService.instance.stop();
@@ -179,6 +181,10 @@ void main() {
     test('RuleKeyVaultService.syncVault cancels remaining mirrors after first valid payload', () async {
       CancelToken? seenToken;
       var callCount = 0;
+      RuleKeyVaultService.instance.debugSourcesOverride = const [
+        'https://mirror1.example.invalid/keys-index.json',
+        'https://mirror2.example.invalid/keys-index.json',
+      ];
       RuleKeyVaultService.instance.debugFetchOverride = (url, token) async {
         callCount++;
         seenToken = token;
@@ -193,6 +199,24 @@ void main() {
       expect(ok, isTrue);
       expect(seenToken?.isCancelled, isTrue);
       expect(RuleKeyVaultService.instance.evalPrivateKeys, contains('vault_test_key'));
+    });
+
+    test('RuleKeyVaultService skips silently when unbound and derives mirrors from bound repo URL', () async {
+      var fetched = 0;
+      RuleKeyVaultService.instance.debugActiveRepoUrlProvider = () async => null;
+      RuleKeyVaultService.instance.debugFetchOverride = (url, token) async {
+        fetched++;
+        return null;
+      };
+      final skipped = await RuleKeyVaultService.instance.syncVault(force: true);
+      expect(skipped, isFalse);
+      expect(fetched, 0);
+
+      final mirrors = RuleKeyVaultService.deriveVaultMirrorUrls(
+        'https://fastly.jsdelivr.net/gh/demo-org/demo-rules@main/rules-index.json',
+      );
+      expect(mirrors, isNotEmpty);
+      expect(mirrors.every((u) => u.contains('demo-org/demo-rules') && u.endsWith('keys-index.json')), isTrue);
     });
 
     test('RacingQualityPolicy.probeHttpStream relays complete media M3U8 but skips master M3U8', () async {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/cloud_auth_service.dart';
+import '../../core/config/workspace_mode_preferences.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/kernel/contribution_models.dart';
@@ -9,12 +10,14 @@ import '../../core/rules/secret_space_service.dart';
 import '../../core/toolkits/capability_base_registry.dart';
 import '../../domain/models/rule.dart';
 import '../kernel/home_slot_hosts.dart';
-import '../kernel/slot_management_page.dart';
+import '../kit/workspace_extensions_page.dart';
 import '../toolkits/source_management_page.dart';
 import 'hiker_sidebar_checkin_bar.dart';
+import 'hiker_sidebar_footer_actions.dart';
 import 'hiker_sidebar_profile_entry.dart';
 import 'hiker_sidebar_rail_tiles.dart';
 import 'hiker_sidebar_secondary_pane.dart';
+import 'sidebar_visibility_policy.dart';
 import 'unified_import_sheet.dart';
 part 'hiker_accordion_sidebar_rules_part.dart';
 
@@ -82,7 +85,11 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
   @override
   void initState() {
     super.initState();
+    final tvDefaultApps = DeviceProfile.overrideMode == FormFactorOverride.tv ||
+        (DeviceProfile.overrideMode == FormFactorOverride.auto && (DeviceProfile.nativeCapabilities?.isTvHardware ?? false));
+    if (tvDefaultApps) _activeSection = SidebarNavSection.apps;
     UserSlotMountStore.instance.ensureLoaded();
+    WorkspaceModePreferences.instance.ensureLoaded();
     FeatureGuideAnchorRegistry.instance.requestedSidebarSection
         .addListener(_onGuideSectionRequested);
     ContributionRegistry.instance.addListener(_onContributionsChanged);
@@ -147,7 +154,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
       return;
     }
     if (section == SidebarNavSection.slots) {
-      SlotManagementPage.open(context);
+      WorkspaceExtensionsPage.openForCurrentMode(context, onOpenSystemSettings: widget.onOpenSettings);
       return;
     }
     if (section == SidebarNavSection.sources) {
@@ -178,17 +185,26 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([CloudAuthService.instance, CapabilityBaseRegistry.instance, SecretSpaceService.instance]),
+      animation: Listenable.merge([
+        CloudAuthService.instance,
+        CapabilityBaseRegistry.instance,
+        SecretSpaceService.instance,
+        WorkspaceModePreferences.instance,
+      ]),
       builder: (context, _) {
         final theme = Theme.of(context);
         final isDark = theme.brightness == Brightness.dark;
         final isTv = DeviceProfile.isTv(context);
-        final offlineOnly = CloudAuthService.instance.isOfflineOnlyMode;
+        final auth = CloudAuthService.instance;
+        final visibility = resolveSidebarVisibility(
+          isLoggedIn: auth.isLoggedIn,
+          isOfflineOnly: auth.isOfflineOnlyMode,
+          developerModeEnabled: WorkspaceModePreferences.instance.developerMode,
+        );
         final effectiveSection =
-            (offlineOnly && _activeSection == SidebarNavSection.invite)
-                ? SidebarNavSection.history
-                : _activeSection;
-        final primaryRules = SecretSpaceService.instance.filterVisibleRules(widget.rules.where(_isPrimaryRule).toList());
+            resolveEffectiveSidebarSection(_activeSection, visibility);
+        final primaryRules = SecretSpaceService.instance
+            .filterVisibleRules(widget.rules.where(_isPrimaryRule).toList());
         final capabilityCount =
             CapabilityBaseRegistry.instance.buildSnapshots(widget.rules).length;
         final groupOptions = _buildGroupOptions(primaryRules);
@@ -199,7 +215,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
         final navEntries = _buildNavEntries(
           primaryRules.length,
           capabilityCount: capabilityCount,
-          offlineOnly: offlineOnly,
+          visibility: visibility,
         );
 
         return LayoutBuilder(builder: (context, constraints) {
@@ -223,7 +239,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
               : (isTv
                   ? 200.0
                   : (refWidth < 500
-                      ? (refWidth * 0.31).clamp(112.0, 148.0)
+                      ? (refWidth * 0.31).clamp(124.0, 148.0)
                       : 168.0));
 
           final secondPane = HikerSidebarSecondaryPane(
@@ -287,7 +303,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                               colConstraints.maxHeight,
                               isDark,
                               theme,
-                              offlineOnly,
+                              visibility,
                               effectiveSection,
                               dynamicPanels,
                               activeDynamicPanel?.uniqueKey,
@@ -316,7 +332,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                           stackCol.maxHeight,
                           isDark,
                           theme,
-                          offlineOnly,
+                          visibility,
                           effectiveSection,
                           dynamicPanels,
                           activeDynamicPanel?.uniqueKey,
@@ -345,15 +361,16 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     double availHeight,
     bool isDark,
     ThemeData theme,
-    bool offlineOnly,
+    SidebarVisibilityState visibility,
     SidebarNavSection activeSection,
     List<ContributedSlotDescriptor> dynamicPanels,
     String? activeDynamicKey,
   ) {
     final isTv = DeviceProfile.isTv(context);
-    final showProfile = !offlineOnly && !iconOnly && availHeight >= 300;
-    final showCheckin = showProfile && availHeight >= 430;
-    final compactClose = availHeight < 360;
+    final showProfile =
+        visibility.showProfileCard && !iconOnly && availHeight >= 300;
+    final showCheckin =
+        visibility.showCheckinBar && showProfile && availHeight >= 430;
     return Column(
       children: [
         if (showProfile)
@@ -363,21 +380,24 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             child: FeatureGuideAnchor(
               anchorId: FeatureGuideAnchors.sidebarProfile,
               child: HikerSidebarProfileEntry(
-                  compact: true, onTap: widget.onOpenCloudPassport ?? () {}),
+                compact: true,
+                showDevBadge: visibility.effectiveDeveloperMode,
+                onTap: widget.onOpenCloudPassport ?? () {},
+              ),
             ),
           ),
-        if (showCheckin) ...[
+        if (showCheckin)
           Padding(
             padding:
                 EdgeInsets.fromLTRB(compact ? 6 : 10, 0, compact ? 6 : 10, 6),
             child: FeatureGuideAnchor(
               anchorId: FeatureGuideAnchors.sidebarCheckin,
               child: HikerSidebarCheckinBar(
-                  compact: compact,
-                  onOpenCloudPassport: widget.onOpenCloudPassport),
+                compact: compact,
+                onOpenCloudPassport: widget.onOpenCloudPassport,
+              ),
             ),
           ),
-        ],
         if (showProfile)
           Container(
             height: 1,
@@ -410,67 +430,22 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             ),
           ),
         ),
-        if (availHeight >= 220)
-          UnifiedImportSidebarButton(
-            compact: compact,
-            iconOnly: iconOnly,
-            compactHeight: compactClose,
-            onTap: () => UnifiedImportSheet.show(
-              context,
-              onReloadRules: () async => widget.onRefreshRules(),
-              onOpenRule: widget.onSelectRule,
-            ),
+        HikerSidebarFooterActions(
+          compact: compact,
+          iconOnly: iconOnly,
+          availHeight: availHeight,
+          isDark: isDark,
+          helpSelected: activeDynamicKey == null &&
+              activeSection == SidebarNavSection.guide,
+          onOpenImport: () => UnifiedImportSheet.show(
+            context,
+            onReloadRules: () async => widget.onRefreshRules(),
+            onOpenRule: widget.onSelectRule,
           ),
-        if (widget.onClose != null && availHeight >= 150) ...[
-          Container(
-            height: 1,
-            margin: EdgeInsets.symmetric(
-                horizontal: iconOnly ? 6 : (compact ? 8 : 12)),
-            color: isDark
-                ? Colors.white.withOpacity(0.06)
-                : Colors.black.withOpacity(0.05),
-          ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-                iconOnly ? 4 : (compact ? 6 : 10),
-                compactClose ? 4 : 6,
-                iconOnly ? 4 : (compact ? 6 : 10),
-                compactClose ? 4 : 8),
-            child: InkWell(
-              key: const ValueKey('sidebar_close_btn'),
-              borderRadius: BorderRadius.circular(10),
-              onTap: widget.onClose,
-              child: Container(
-                height: compactClose ? 28 : 34,
-                padding: EdgeInsets.symmetric(
-                    horizontal: iconOnly ? 4 : (compact ? 8 : 10)),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest
-                      .withOpacity(isDark ? 0.36 : 0.55),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.keyboard_double_arrow_left_rounded,
-                        size: compact ? 15 : 17, color: theme.hintColor),
-                    if (!iconOnly) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        '收起',
-                        style: TextStyle(
-                          fontSize: compact ? 11.5 : 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: theme.hintColor,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
+          onOpenHelp: () => _selectSection(SidebarNavSection.guide),
+          onOpenSettings: widget.onOpenSettings,
+          onClose: widget.onClose,
+        ),
       ],
     );
   }

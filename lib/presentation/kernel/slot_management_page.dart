@@ -3,26 +3,37 @@ import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
 import '../../core/kernel/custom_slot_models.dart';
 import '../../core/kernel/slot_mount_models.dart';
+import 'app_scoped_slot_pane.dart';
 import 'custom_slot_dialogs.dart';
-import 'kernel_slot_bar.dart';
+import 'slot_appearance_dialog.dart';
+import 'slot_management_dialogs.dart';
 import 'slot_management_domains.dart';
+import 'slot_management_row.dart';
+import 'slot_management_widgets.dart';
+import 'slot_segmented_tab_bar.dart';
 
-/// 独立「插槽管理」页面：按 主页 / 侧边栏 / 视频播放器 / 音频播放器 分域统一治理双轨插槽
+/// 独立「插槽管理」页面：按域整理、默认精简新手视图、空槽折叠与按需开启开发者详情
 class SlotManagementPage extends StatefulWidget {
   final SlotManageDomain initialDomain;
+  final String? focusSlotId;
 
   const SlotManagementPage({
     super.key,
     this.initialDomain = SlotManageDomain.home,
+    this.focusSlotId,
   });
 
   static Future<void> open(
     BuildContext context, {
     SlotManageDomain initialDomain = SlotManageDomain.home,
+    String? focusSlotId,
   }) =>
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => SlotManagementPage(initialDomain: initialDomain),
+          builder: (_) => SlotManagementPage(
+            initialDomain: initialDomain,
+            focusSlotId: focusSlotId,
+          ),
         ),
       );
 
@@ -33,6 +44,7 @@ class SlotManagementPage extends StatefulWidget {
 class _SlotManagementPageState extends State<SlotManagementPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
+  bool _showDevDetails = false;
 
   @override
   void initState() {
@@ -41,19 +53,24 @@ class _SlotManagementPageState extends State<SlotManagementPage>
       length: SlotManageDomain.values.length,
       vsync: this,
       initialIndex: widget.initialDomain.index,
-    );
+    )..addListener(_onTabChanged);
     UserCustomSlotStore.instance.ensureLoaded();
     UserSlotMountStore.instance.ensureLoaded();
   }
 
+  void _onTabChanged() {
+    if (!_tabController.indexIsChanging && mounted) setState(() {});
+  }
+
   @override
   void dispose() {
-    _tabController.dispose();
+    _tabController
+      ..removeListener(_onTabChanged)
+      ..dispose();
     super.dispose();
   }
 
-  SlotManageDomain get _currentDomain =>
-      SlotManageDomain.values[_tabController.index];
+  SlotManageDomain get _currentDomain => SlotManageDomain.values[_tabController.index];
 
   bool _isExclusiveSlot(String slotId) =>
       slotId == 'home.surface' || slotId == 'player.background';
@@ -85,49 +102,78 @@ class _SlotManagementPageState extends State<SlotManagementPage>
       UserSlotMountStore.instance,
       ContributionRegistry.instance,
     ]);
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
+    final canMutate = _currentDomain != SlotManageDomain.mediaPipeline &&
+        _currentDomain != SlotManageDomain.apps;
+
     return Scaffold(
+      extendBodyBehindAppBar: false,
       appBar: AppBar(
-        title: const Text('插槽管理'),
-        actions: [
-          TextButton.icon(
-            key: const ValueKey('slot_page_mount_rule_btn'),
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('挂载规则'),
-            onPressed: () => showMountRuleToSlotDialog(
-              context,
-              domain: _currentDomain,
-              presetMediaType: _presetMediaTypeFor(_currentDomain),
-            ),
-          ),
-          IconButton(
-            key: const ValueKey('slot_page_create_custom_btn'),
-            icon: const Icon(Icons.dashboard_customize_outlined),
-            tooltip: '新建自定义插槽',
-            onPressed: () => showCustomSlotEditDialog(
-              context,
-              initialDomain: _currentDomain,
-            ),
-          ),
-          IconButton(
-            key: const ValueKey('slot_page_import_bundle_btn'),
-            icon: const Icon(Icons.folder_zip_outlined),
-            tooltip: '导入编译前端包 (.zip)',
-            onPressed: () => importWebBundleWithFeedback(context),
-          ),
-          const SizedBox(width: 4),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: [
-            for (final domain in SlotManageDomain.values)
-              Tab(
-                icon: Icon(domain.icon, size: 18),
-                text: domain.label,
-              ),
-          ],
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        title: const Text(
+          '插槽管理',
+          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.2),
         ),
+        actions: [
+          if (canMutate)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: FilledButton.tonalIcon(
+                key: const ValueKey('slot_page_mount_rule_btn'),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('挂载规则', style: TextStyle(fontSize: 12.5)),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: () => showMountRuleToSlotDialog(
+                  context,
+                  domain: _currentDomain,
+                  presetMediaType: _presetMediaTypeFor(_currentDomain),
+                ),
+              ),
+            ),
+          if (canMutate) ...[
+            const SizedBox(width: 4),
+            isWide
+                ? TextButton.icon(
+                    key: const ValueKey('slot_page_create_custom_btn'),
+                    icon: const Icon(Icons.dashboard_customize_outlined, size: 17),
+                    label: const Text('自定义'),
+                    onPressed: () => showCustomSlotEditDialog(context, initialDomain: _currentDomain),
+                  )
+                : IconButton(
+                    key: const ValueKey('slot_page_create_custom_btn'),
+                    icon: const Icon(Icons.dashboard_customize_outlined),
+                    tooltip: '新建自定义插槽',
+                    onPressed: () => showCustomSlotEditDialog(context, initialDomain: _currentDomain),
+                  ),
+          ],
+          isWide
+              ? TextButton.icon(
+                  key: const ValueKey('slot_page_import_bundle_btn'),
+                  icon: const Icon(Icons.folder_zip_outlined, size: 17),
+                  label: const Text('导入包'),
+                  onPressed: () => importWebBundleWithFeedback(context),
+                )
+              : IconButton(
+                  key: const ValueKey('slot_page_import_bundle_btn'),
+                  icon: const Icon(Icons.folder_zip_outlined),
+                  tooltip: '导入扩展包 (.zip)',
+                  onPressed: () => importWebBundleWithFeedback(context),
+                ),
+          IconButton(
+            key: const ValueKey('slot_page_help_btn'),
+            icon: const Icon(Icons.help_outline_rounded, size: 20),
+            tooltip: '新手说明',
+            onPressed: () => showSlotBeginnerGuideDialog(context),
+          ),
+          const SizedBox(width: 8),
+        ],
+        bottom: buildSlotSegmentedTabBar(context, controller: _tabController),
       ),
       body: AnimatedBuilder(
         animation: listenable,
@@ -143,7 +189,17 @@ class _SlotManagementPageState extends State<SlotManagementPage>
             controller: _tabController,
             children: [
               for (final domain in SlotManageDomain.values)
-                _buildDomainPane(context, domain, allSlots, orderMap),
+                domain == SlotManageDomain.apps
+                    ? buildAppScopedSlotsPane(
+                        context,
+                        allSlots: allSlots,
+                        orderMap: orderMap,
+                        focusSlotId: widget.focusSlotId,
+                        showDevDetails: _showDevDetails,
+                        onToggleDevDetails: (v) => setState(() => _showDevDetails = v),
+                        onSetActiveKey: _setActiveKeyFor,
+                      )
+                    : _buildDomainPane(context, domain, allSlots, orderMap),
             ],
           );
         },
@@ -172,7 +228,9 @@ class _SlotManagementPageState extends State<SlotManagementPage>
     final ext = ContributionRegistry.instance.extensions;
     var totalCount = 0;
     var enabledCount = 0;
-    final groups = <({SlotDefinitionMeta meta, List<ContributedSlotDescriptor> items})>[];
+    final activeGroups = <({SlotDefinitionMeta meta, List<ContributedSlotDescriptor> items})>[];
+    final unusedDefs = <SlotDefinitionMeta>[];
+
     for (final def in defs) {
       final items = filterDomainSlotEntries(allSlots, def, orderMap: orderMap);
       totalCount += items.length;
@@ -182,41 +240,108 @@ class _SlotManagementPageState extends State<SlotManagementPage>
       } else {
         enabledCount += items.where((s) => ext.isSlotEnabled(s.uniqueKey)).length;
       }
-      groups.add((meta: def, items: items));
+      final mustExpand = domain == SlotManageDomain.mediaPipeline ||
+          def.id.startsWith('custom.') ||
+          def.id == widget.focusSlotId ||
+          items.isNotEmpty;
+      if (mustExpand) {
+        activeGroups.add((meta: def, items: items));
+      } else {
+        unusedDefs.add(def);
+      }
     }
 
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: cs.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: cs.outlineVariant.withOpacity(0.4)),
-          ),
-          child: Row(
-            children: [
-              Icon(domain.icon, size: 18, color: cs.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '${domain.label}插槽：共 $totalCount 项挂载，已启用 $enabledCount 项',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+    final extraChip = domain == SlotManageDomain.browser
+        ? ActionChip(
+            key: const ValueKey('browser_devtools_shortcut_chip'),
+            avatar: const Icon(Icons.keyboard_outlined, size: 14),
+            label: Text(
+              '调试键：${ext.effectiveBrowserDevToolsShortcut() ?? '无'}',
+              style: const TextStyle(fontSize: 11.5),
+            ),
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onPressed: () => showBrowserDevToolsShortcutDialog(context),
+          )
+        : null;
+
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1200),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+          children: [
+            SlotDomainSummaryCard(
+              domain: domain,
+              totalCount: totalCount,
+              enabledCount: enabledCount,
+              slotCount: defs.length,
+              showDevDetails: _showDevDetails,
+              onToggleDevDetails: (v) => setState(() => _showDevDetails = v),
+              extraChip: extraChip,
+            ),
+            const SizedBox(height: 14),
+            if (activeGroups.isEmpty) ...[
+              _buildEmptyDomainHint(context, domain),
+              const SizedBox(height: 12),
+            ] else
+              for (final grp in activeGroups) ...[
+                _buildSlotSection(context, domain, grp.meta, grp.items),
+                const SizedBox(height: 14),
+              ],
+            if (unusedDefs.isNotEmpty)
+              SlotUnusedSectionCard(
+                domain: domain,
+                unusedSlots: unusedDefs,
+                showDevDetails: _showDevDetails,
+                onMount: (meta) => showMountRuleToSlotDialog(
+                  context,
+                  domain: domain,
+                  presetSlotId: meta.id,
+                  presetMediaType: _presetMediaTypeFor(domain),
+                  lockSlot: true,
                 ),
               ),
-              Text('${defs.length} 个插槽位', style: TextStyle(fontSize: 12, color: theme.hintColor)),
-            ],
-          ),
+          ],
         ),
-        const SizedBox(height: 14),
-        for (final grp in groups) ...[
-          _buildSlotSection(context, domain, grp.meta, grp.items),
-          const SizedBox(height: 14),
+      ),
+    );
+  }
+
+  Widget _buildEmptyDomainHint(BuildContext context, SlotManageDomain domain) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: cs.outlineVariant.withOpacity(0.4)),
+      ),
+      child: Column(
+        children: [
+          Icon(domain.icon, size: 28, color: theme.hintColor.withOpacity(0.7)),
+          const SizedBox(height: 8),
+          const Text('这里还没有添加扩展', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(
+            '点击下方按钮挂载已安装的小程序，或从右上角导入 .zip 扩展包',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: theme.hintColor),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.tonalIcon(
+            icon: const Icon(Icons.add_rounded, size: 17),
+            label: const Text('添加第一个扩展'),
+            onPressed: () => showMountRuleToSlotDialog(
+              context,
+              domain: domain,
+              presetMediaType: _presetMediaTypeFor(domain),
+            ),
+          ),
         ],
-      ],
+      ),
     );
   }
 
@@ -228,34 +353,53 @@ class _SlotManagementPageState extends State<SlotManagementPage>
   ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final ext = ContributionRegistry.instance.extensions;
+    final showIdSuffix = _showDevDetails || meta.id.startsWith('custom.');
+
+    final isDark = theme.brightness == Brightness.dark;
     return Container(
       decoration: BoxDecoration(
-        color: cs.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: cs.outlineVariant.withOpacity(0.45)),
+        color: (isDark ? cs.surfaceContainer : Colors.white).withOpacity(isDark ? 0.34 : 0.46),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.08) : Colors.white.withOpacity(0.76),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 8, 8),
+            padding: const EdgeInsets.fromLTRB(14, 11, 8, 9),
             child: Row(
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '${meta.label}  ·  ${meta.id}',
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: meta.label,
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                            ),
+                            if (showIdSuffix)
+                              TextSpan(
+                                text: '  ·  ${meta.id}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: theme.hintColor,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(meta.description, style: TextStyle(fontSize: 12, color: theme.hintColor)),
                     ],
                   ),
                 ),
-                if (meta.id.startsWith('custom.')) ...[
+                if (meta.id.startsWith('custom.'))
                   Builder(builder: (_) {
                     final def = UserCustomSlotStore.instance.findById(meta.id);
                     if (def == null) return const SizedBox.shrink();
@@ -263,53 +407,54 @@ class _SlotManagementPageState extends State<SlotManagementPage>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.edit_outlined, size: 17),
-                          tooltip: '编辑自定义插槽',
+                          key: ValueKey('copy_custom_slot_dsl_${def.id}'),
+                          icon: const Icon(Icons.code_rounded, size: 17),
+                          tooltip: '复制 DSL 嵌入代码',
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => showCustomSlotEditDialog(
+                          onPressed: () => copyCustomSlotDslSnippet(context, def.id),
+                        ),
+                        buildCustomSlotActionMenu(
+                          context: context,
+                          def: def,
+                          onEdit: () => showCustomSlotEditDialog(
                             context,
                             initialDomain: domain,
                             existing: def,
                           ),
-                        ),
-                        IconButton(
-                          icon: Icon(
-                            def.enabled ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                            size: 17,
-                          ),
-                          tooltip: def.enabled ? '停用自定义插槽' : '启用自定义插槽',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => UserCustomSlotStore.instance.setEnabled(def.id, !def.enabled),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_forever_outlined, size: 17),
-                          tooltip: '删除自定义插槽',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => UserCustomSlotStore.instance.removeCustomSlot(def.id),
+                          onToggleVisible: () => UserCustomSlotStore.instance.setEnabled(def.id, !def.enabled),
+                          onDelete: () => UserCustomSlotStore.instance.removeCustomSlot(def.id),
                         ),
                       ],
                     );
                   }),
-                ],
                 if (_isExclusiveSlot(meta.id) && _activeKeyFor(meta.id) != null)
                   TextButton(
                     onPressed: () => _setActiveKeyFor(meta.id, null),
                     child: const Text('恢复默认'),
                   ),
-                TextButton.icon(
-                  icon: const Icon(Icons.add_rounded, size: 16),
-                  label: const Text('挂载'),
-                  onPressed: () => showMountRuleToSlotDialog(
-                    context,
-                    domain: domain,
-                    presetSlotId: meta.id,
-                    presetMediaType: _presetMediaTypeFor(domain),
-                    lockSlot: true,
+                if (domain != SlotManageDomain.mediaPipeline)
+                  TextButton.icon(
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: const Text('挂载'),
+                    onPressed: () => showMountRuleToSlotDialog(
+                      context,
+                      domain: domain,
+                      presetSlotId: meta.id,
+                      presetMediaType: _presetMediaTypeFor(domain),
+                      lockSlot: true,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
+          if (domain == SlotManageDomain.mediaPipeline)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: Text(
+                '仅展示已通过规则声明的流变换算子；请于规则或 URL 中使用 #pipe=<id> 显式启用',
+                style: TextStyle(fontSize: 11.5, color: cs.primary),
+              ),
+            ),
           const Divider(height: 1),
           if (items.isEmpty)
             Padding(
@@ -320,141 +465,28 @@ class _SlotManagementPageState extends State<SlotManagementPage>
               ),
             )
           else
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0) const Divider(height: 1, indent: 14, endIndent: 14),
-              _buildSlotItemRow(
-                context,
-                meta.id,
-                items,
-                i,
-                _isExclusiveSlot(meta.id)
-                    ? _activeKeyFor(meta.id) == items[i].uniqueKey
-                    : ext.isSlotEnabled(items[i].uniqueKey),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: SlotExtensionGrid(
+                slotName: meta.id,
+                items: items,
+                isExclusive: _isExclusiveSlot(meta.id),
+                activeKey: _activeKeyFor(meta.id),
+                showDevDetails: _showDevDetails,
+                onAddTap: domain == SlotManageDomain.mediaPipeline
+                    ? null
+                    : () => showMountRuleToSlotDialog(
+                          context,
+                          domain: domain,
+                          presetSlotId: meta.id,
+                          presetMediaType: _presetMediaTypeFor(domain),
+                          lockSlot: true,
+                        ),
+                onSetActiveKey: _setActiveKeyFor,
               ),
-            ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSlotItemRow(
-    BuildContext context,
-    String slotName,
-    List<ContributedSlotDescriptor> items,
-    int index,
-    bool enabled,
-  ) {
-    final desc = items[index];
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final carrier = SlotCarrier.fromKey(desc.carrier);
-    final canRemove = desc.source != 'author';
-    final isExclusive = _isExclusiveSlot(slotName);
-    final activeBadgeText = slotName == 'home.surface' ? '当前主页' : '当前背景';
-    final showPresentationBadge = slotName == 'player.sidePanel' ||
-        slotName.startsWith('player.bottomBar.');
-    final rawLabel = desc.label.isNotEmpty ? desc.label : desc.providerId;
-    final hasTemplateLabel = rawLabel.contains(r'${');
-    final displayTitle = hasTemplateLabel ? '动态标题项' : rawLabel;
-    final sourceLabel = switch (desc.source) {
-      'user' => '用户挂载',
-      'bundle' => '前端包',
-      _ => '规则声明',
-    };
-
-    return ListTile(
-      dense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      onTap: isExclusive
-          ? () => _setActiveKeyFor(slotName, enabled ? null : desc.uniqueKey)
-          : null,
-      leading: CircleAvatar(
-        radius: 17,
-        backgroundColor: enabled ? cs.primaryContainer : cs.surfaceContainerHighest,
-        child: Icon(
-          KernelSlotBar.resolveSlotIcon(desc.icon),
-          size: 17,
-          color: enabled ? cs.onPrimaryContainer : theme.hintColor,
-        ),
-      ),
-      title: Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(
-            displayTitle,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              fontSize: 13.5,
-              color: enabled ? null : theme.hintColor,
-            ),
-          ),
-          if (isExclusive && enabled) _buildMiniTag(activeBadgeText, cs.primaryContainer),
-          _buildMiniTag(sourceLabel, canRemove ? cs.secondaryContainer : cs.surfaceContainerHighest),
-          _buildMiniTag(carrier.label, cs.surfaceContainerHighest),
-          if (showPresentationBadge)
-            _buildMiniTag(SlotPresentation.fromKey(desc.presentation).label, cs.tertiaryContainer),
-        ],
-      ),
-      subtitle: Text(
-        [
-          '来源：${desc.providerId}',
-          if (hasTemplateLabel) '模板：$rawLabel',
-          if (desc.when != null && desc.when!.trim().isNotEmpty) '条件：${desc.when}',
-        ].join(' · '),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 11.5, color: theme.hintColor),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!isExclusive && items.length > 1) ...[
-            IconButton(
-              icon: const Icon(Icons.arrow_upward_rounded, size: 16),
-              tooltip: '上移',
-              visualDensity: VisualDensity.compact,
-              onPressed: index == 0
-                  ? null
-                  : () => UserSlotMountStore.instance.moveSlotItem(slotName, items, index, index - 1),
-            ),
-            IconButton(
-              icon: const Icon(Icons.arrow_downward_rounded, size: 16),
-              tooltip: '下移',
-              visualDensity: VisualDensity.compact,
-              onPressed: index == items.length - 1
-                  ? null
-                  : () => UserSlotMountStore.instance.moveSlotItem(slotName, items, index, index + 1),
-            ),
-          ],
-          if (isExclusive)
-            Radio<String>(
-              value: desc.uniqueKey,
-              groupValue: _activeKeyFor(slotName),
-              toggleable: true,
-              onChanged: (val) => _setActiveKeyFor(slotName, val),
-            )
-          else
-            Switch.adaptive(
-              value: enabled,
-              onChanged: (val) => UserSlotMountStore.instance.setSlotEnabled(desc.uniqueKey, val),
-            ),
-          if (canRemove)
-            IconButton(
-              icon: const Icon(Icons.delete_outline_rounded, size: 18),
-              tooltip: '移除挂载',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => UserSlotMountStore.instance.removeMount(desc.uniqueKey),
             ),
         ],
       ),
     );
   }
-
-  Widget _buildMiniTag(String text, Color bg) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
-        child: Text(text, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w500)),
-      );
 }

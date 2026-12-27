@@ -204,7 +204,12 @@ final class AgentMethodChannelBridge {
     #if canImport(CoreSpotlight)
     let searchableItems = shortcuts.compactMap { item -> CSSearchableItem? in
       guard let id = item["id"], let title = item["shortLabel"] else { return nil }
-      let attrs = CSSearchableItemAttributeSet(contentType: .content)
+      let attrs: CSSearchableItemAttributeSet
+      if #available(iOS 14.0, *) {
+        attrs = CSSearchableItemAttributeSet(contentType: .content)
+      } else {
+        attrs = CSSearchableItemAttributeSet(itemContentType: "public.content")
+      }
       attrs.title = title
       attrs.contentDescription = item["longLabel"]
       return CSSearchableItem(uniqueIdentifier: id, domainIdentifier: "com.deepcloud.agent", attributeSet: attrs)

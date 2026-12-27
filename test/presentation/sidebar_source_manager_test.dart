@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
+import 'package:deepcloud_mobile/core/config/workspace_mode_preferences.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
@@ -158,6 +160,14 @@ void main() {
         ]));
       });
 
+      CloudAuthService.instance.setSessionForTesting(loggedIn: false, offlineGuestMode: false);
+      WorkspaceModePreferences.instance.resetForTest(freeAssemblyMode: false);
+      WorkspaceModePreferences.instance.debugWriterOverride = (_, __) async {};
+      addTearDown(() {
+        WorkspaceModePreferences.instance.resetForTest(freeAssemblyMode: false);
+        CloudAuthService.instance.setSessionForTesting(loggedIn: false, offlineGuestMode: false);
+      });
+
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -176,7 +186,18 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      // 「源管理」侧边栏按钮已重新暴露，点击可直接进入源管理页
+      // 非开发者模式下「源管理」默认隐藏；登录并开启开发者模式后才暴露
+      expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsNothing);
+      CloudAuthService.instance.setSessionForTesting(
+        token: 'tok',
+        userId: '1',
+        username: 'dev',
+        loggedIn: true,
+        offlineGuestMode: false,
+        notify: true,
+      );
+      await WorkspaceModePreferences.instance.setDeveloperMode(true);
+      await tester.pump(const Duration(milliseconds: 200));
       expect(find.byKey(const ValueKey('sidebar_nav_sources')), findsOneWidget);
       expect(find.text('源管理'), findsOneWidget);
 

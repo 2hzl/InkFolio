@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:deepcloud_mobile/core/player/active_media_coordinator.dart';
 import 'package:deepcloud_mobile/core/player/episode_preloader_service.dart';
+import 'package:deepcloud_mobile/core/player/local_media_proxy_relay_cache.dart';
 import 'package:deepcloud_mobile/core/player/m3u8_quality_service.dart';
 import 'package:deepcloud_mobile/core/player/multi_line_aggregator.dart';
 import 'package:deepcloud_mobile/core/player/multi_line_racing_engine.dart';
@@ -175,26 +176,48 @@ void main() {
       expect(res.first.sources.first.name, '蓝光专线');
     });
 
-    test('VideoFastLoaderService.prewarmM3u8Segments 跳过 Master M3U8 且不缓存子清单为 video/mp2t', () async {
+    test('VideoFastLoaderService.prewarmM3u8Segments 选最高码率子清单预热且不缓存子清单为 video/mp2t', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       var childHits = 0;
+      var segHits = 0;
       server.listen((req) async {
         if (req.uri.path == '/master.m3u8') {
           req.response.statusCode = 200;
           req.response.write('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000\n/child.m3u8\n');
-        } else {
+        } else if (req.uri.path == '/child.m3u8') {
           childHits++;
           req.response.statusCode = 200;
-          req.response.write('#EXTM3U\n#EXTINF:5.0,\nseg0.ts\n');
+          req.response.write('#EXTM3U\n#EXTINF:5.0,\n/seg0.ts\n#EXT-X-ENDLIST\n');
+        } else if (req.uri.path == '/nested-master.m3u8') {
+          req.response.statusCode = 200;
+          req.response.write('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\n/nested-child.m3u8\n');
+        } else if (req.uri.path == '/nested-child.m3u8') {
+          req.response.statusCode = 200;
+          req.response.write('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\n/deep.m3u8\n');
+        } else {
+          segHits++;
+          req.response.statusCode = 200;
+          req.response.write('TS_BYTES');
         }
         await req.response.close();
       });
 
+      final childUrl = 'http://127.0.0.1:${server.port}/child.m3u8';
       await VideoFastLoaderService.instance.prewarmM3u8Segments(
         'http://127.0.0.1:${server.port}/master.m3u8',
       );
-      expect(childHits, 0);
+      expect(childHits, 1);
+      expect(segHits, 1);
+      final cachedChild = LocalMediaProxyRelayCache.take(childUrl);
+      expect(cachedChild, isNotNull);
+      expect(cachedChild!.contentType, contains('mpegurl'));
+
+      final segBeforeNested = segHits;
+      await VideoFastLoaderService.instance.prewarmM3u8Segments(
+        'http://127.0.0.1:${server.port}/nested-master.m3u8',
+      );
+      expect(segHits, segBeforeNested);
     });
 
     test('PlayerStallWatchdog 不误判 .flv 为直播且彻底重置状态与首帧抽搐锚点', () {

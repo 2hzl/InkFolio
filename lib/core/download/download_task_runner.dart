@@ -8,6 +8,7 @@ import 'download_content_executor.dart';
 import 'download_hls_executor.dart';
 import 'download_live_stream_state.dart';
 import 'download_media_classifier.dart';
+import 'download_novel_executor.dart';
 
 /// 离线任务统一流水线分发与目录占用审计执行器
 class DownloadTaskRunner {
@@ -57,6 +58,28 @@ class DownloadTaskRunner {
               taskDir: taskDir,
               dio: dio,
               cancelToken: cancelToken,
+              onProgress: onProgress,
+            );
+            if (!cancelToken.isCancelled) await onCompleted(res.localPath, res.totalBytes);
+            return;
+          }
+          if (meta is Map && meta['kind'] == 'novel_chapters') {
+            final chapters = (meta['chapters'] as List? ?? const [])
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList();
+            final targetRuleTitle = meta['ruleTitle']?.toString().trim() ?? ruleTitle;
+            final rule = targetRuleTitle.isNotEmpty
+                ? await AppDatabase.instance.getRuleByTitle(targetRuleTitle)
+                : null;
+            final res = await DownloadNovelExecutor.executeChapters(
+              taskDir: taskDir,
+              chapters: chapters,
+              rule: rule,
+              detailUrl: meta['detailUrl']?.toString(),
+              cancelToken: cancelToken,
+              startIndex: (meta['startIndex'] as num?)?.toInt() ?? 0,
+              maxCount: (meta['maxCount'] as num?)?.toInt(),
               onProgress: onProgress,
             );
             if (!cancelToken.isCancelled) await onCompleted(res.localPath, res.totalBytes);

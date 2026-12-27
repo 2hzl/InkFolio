@@ -288,6 +288,7 @@ HikerJsEngine _buildWorkerEngine({
       return response is Map<String, dynamic> ? HikerRule.fromMap(response) : null;
     }),
     persistVariable: (key, value) async => output.send(('variable', (key, value))),
+    memoryVariableHandler: (key, value) => output.send(('variable_mem', (key, value))),
     cacheM3u8Handler: (url, cleaned) {
       final res = askHost('m3u8_cache', (url, cleaned), const Duration(seconds: 5));
       return res?.toString() ?? M3u8CleanerService.instance.registerPlaylist(url, cleaned);

@@ -3,12 +3,14 @@ import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../domain/models/rule.dart';
+import '../../components/guide/developer_manual_page.dart';
 import '../../toolkits/widget_repo_hub_page.dart';
+import '../market_page.dart';
+import '../workbench/code_workbench_page.dart';
 import 'col_type_smoke_preview_sheet.dart';
 import 'editor/web_editor_access_dialog.dart';
 import 'hiker_java_settings.dart';
 import 'hiker_rule_editor_page.dart';
-import 'rule_health_check_sheet.dart';
 import 'secret_space_dialog.dart';
 
 /// 可复用的「更多管理与工具」视图（支持内嵌于侧边栏右栏或底部弹层）。
@@ -16,6 +18,8 @@ class RuleManagerMoreToolsView extends StatelessWidget {
   final bool hasRules;
   final bool embedded;
   final bool includeSidebarTools;
+  final bool showSecretSpace;
+  final bool showSmokeCheck;
   final VoidCallback? onEnterBatchMode;
   final VoidCallback? onHealthCheck;
   final VoidCallback? onManageGroups;
@@ -25,12 +29,16 @@ class RuleManagerMoreToolsView extends StatelessWidget {
   final VoidCallback? onCreateRule;
   final VoidCallback? onOpenWidgetHub;
   final VoidCallback? onOpenWebIde;
+  final VoidCallback? onOpenCodeWorkbench;
+  final VoidCallback? onOpenDevManual;
 
   const RuleManagerMoreToolsView({
     super.key,
     required this.hasRules,
     this.embedded = false,
     this.includeSidebarTools = true,
+    this.showSecretSpace = true,
+    this.showSmokeCheck = false,
     this.onEnterBatchMode,
     this.onHealthCheck,
     this.onManageGroups,
@@ -40,6 +48,8 @@ class RuleManagerMoreToolsView extends StatelessWidget {
     this.onCreateRule,
     this.onOpenWidgetHub,
     this.onOpenWebIde,
+    this.onOpenCodeWorkbench,
+    this.onOpenDevManual,
   });
 
   @override
@@ -191,7 +201,23 @@ class RuleManagerMoreToolsView extends StatelessWidget {
               accent: cs.secondary,
               onTap: onOpenWebIde!,
             ),
-          if (!embedded)
+          if (onOpenCodeWorkbench != null)
+            buildTile(
+              icon: Icons.terminal_rounded,
+              title: '代码编译工作台',
+              subtitle: '多语言代码调试、运行与编译器环境配置',
+              accent: cs.secondary,
+              onTap: onOpenCodeWorkbench!,
+            ),
+          if (onOpenDevManual != null)
+            buildTile(
+              icon: Icons.menu_book_rounded,
+              title: '开发者手册',
+              subtitle: '海阔规则与 DSL v1/v2/v3 接口契约速查',
+              accent: cs.secondary,
+              onTap: onOpenDevManual!,
+            ),
+          if (!embedded || showSmokeCheck)
             buildTile(
               icon: Icons.shield_outlined,
               title: '沙箱离线自检 (56 种组件)',
@@ -200,7 +226,7 @@ class RuleManagerMoreToolsView extends StatelessWidget {
               onTap: () => ColTypeSmokePreviewSheet.show(context),
             ),
         ],
-        if (includeSidebarTools)
+        if (includeSidebarTools && showSecretSpace)
           buildTile(
             icon: Icons.lock_outline_rounded,
             title: '秘密空间管理',
@@ -254,7 +280,7 @@ class RuleMoreToolsEmbeddedPane extends StatelessWidget {
               const SizedBox(width: 6),
               const Expanded(
                 child: Text(
-                  '工具管理',
+                  '开发者工作台',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
@@ -275,11 +301,8 @@ class RuleMoreToolsEmbeddedPane extends StatelessWidget {
             child: RuleManagerMoreToolsView(
               embedded: true,
               hasRules: rules.isNotEmpty,
-              onHealthCheck: () => RuleHealthCheckSheet.show(
-                context,
-                rules: rules,
-                onRulesChanged: onRefreshRules,
-              ),
+              showSecretSpace: false,
+              showSmokeCheck: true,
               onCreateRule: () async {
                 final groups = await _loadAllGroups();
                 if (!context.mounted) return;
@@ -295,6 +318,19 @@ class RuleMoreToolsEmbeddedPane extends StatelessWidget {
                 MaterialPageRoute(builder: (_) => const WidgetRepoHubPage()),
               ),
               onOpenWebIde: () => WebEditorAccessDialog.show(context),
+              onOpenCodeWorkbench: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: const Text('代码编译工作台')),
+                    body: CodeWorkbenchPage(
+                      onOpenMarket: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const MarketPage()),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              onOpenDevManual: () => DeveloperManualPage.open(context),
             ),
           ),
         ),

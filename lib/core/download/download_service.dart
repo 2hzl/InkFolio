@@ -14,7 +14,6 @@ import '../player/local_download_live_handler.dart';
 import '../player/local_media_proxy_service.dart';
 import 'download_live_stream_state.dart';
 import 'download_media_classifier.dart';
-import 'download_novel_executor.dart';
 import 'download_progress_dispatcher.dart';
 import 'download_task_runner.dart';
 
@@ -166,7 +165,7 @@ class DownloadService extends ChangeNotifier {
     _pumpQueue();
   }
 
-  /// 提交小说多章节离线打包任务
+  /// 提交小说多章节离线打包任务（统一走并发调度队列与令牌回收闭环）
   Future<void> enqueueNovelChapters({
     required String id,
     required String ruleTitle,
@@ -200,38 +199,17 @@ class DownloadService extends ChangeNotifier {
       'error_message': '',
       'meta_json': meta,
       'progress': 0.0,
-      'status': 'downloading',
+      'status': 'pending',
       'create_time': DateTime.now().millisecondsSinceEpoch,
     });
 
-    final cancelToken = CancelToken();
-    _activeTokens[id] = cancelToken;
-    _liveStatus[id] = 'downloading';
+    _liveStatus[id] = 'pending';
     _liveProgress[id] = 0.0;
+    _liveBytes[id] = 0;
+    _dispatcher.clearTask(id);
+    _enqueuePending(id);
     _bumpStructureAndNotify();
-
-    final taskDir = Directory(p.join(_storageBaseDir!, id));
-    if (!await taskDir.exists()) await taskDir.create(recursive: true);
-
-    unawaited(() async {
-      try {
-        final result = await DownloadNovelExecutor.executeChapters(
-          taskDir: taskDir,
-          chapters: chapters,
-          rule: rule,
-          detailUrl: detailUrl,
-          cancelToken: cancelToken,
-          startIndex: startIndex,
-          maxCount: maxCount,
-          onProgress: (prog, bytes) => _reportProgress(id, prog, bytes),
-        );
-        if (!cancelToken.isCancelled) {
-          await _markCompleted(id, result.localPath, result.totalBytes);
-        }
-      } catch (e) {
-        await _handleTaskError(id, cancelToken, e);
-      }
-    }());
+    _pumpQueue();
   }
 
   /// 提交漫画/图集多图离线打包任务
@@ -413,6 +391,39 @@ class DownloadService extends ChangeNotifier {
     return session.fetchSegmentNow(segmentIndex);
   }
 
+  /// 按优先级从候选下载记录中挑选可播放任务（优先已落盘 completed，其次活跃 downloading，过滤 failed/缺文件）
+  static Map<String, dynamic>? selectBestPlayableTask(
+    List<Map<String, dynamic>> rows, {
+    String? seriesTitle,
+    String? episodeTitle,
+    String? url,
+    required String Function(String id, String fallback) statusResolver,
+    bool Function(String path)? fileExistsOverride,
+  }) {
+    final fileExists = fileExistsOverride ?? (String path) => File(path).existsSync();
+    Map<String, dynamic>? liveCandidate;
+    for (final row in rows) {
+      final sameSeries = seriesTitle != null &&
+          seriesTitle.isNotEmpty &&
+          row['series_title'] == seriesTitle &&
+          (episodeTitle == null || episodeTitle.isEmpty || row['episode_title'] == episodeTitle);
+      final sameUrl = url != null && url.isNotEmpty && row['video_url'] == url;
+      if (!sameSeries && !sameUrl) continue;
+
+      final id = row['id']?.toString() ?? '';
+      final status = statusResolver(id, row['status']?.toString() ?? '');
+      if (status == 'completed') {
+        final localPath = row['local_path']?.toString() ?? '';
+        if (localPath.isNotEmpty && fileExists(localPath)) return row;
+        continue;
+      }
+      if (status == 'downloading' && liveCandidate == null) {
+        liveCandidate = row;
+      }
+    }
+    return liveCandidate;
+  }
+
   /// 查找匹配的已完成或下载中离线任务（供播放器与音频引擎优先命中）
   Future<Map<String, dynamic>?> findMatchingTask({
     String? seriesTitle,
@@ -421,15 +432,13 @@ class DownloadService extends ChangeNotifier {
   }) async {
     if (!AppDatabase.isInitialized) return null;
     final all = await AppDatabase.instance.getAllDownloads();
-    for (final row in all) {
-      final sameSeries = seriesTitle != null &&
-          seriesTitle.isNotEmpty &&
-          row['series_title'] == seriesTitle &&
-          (episodeTitle == null || episodeTitle.isEmpty || row['episode_title'] == episodeTitle);
-      final sameUrl = url != null && url.isNotEmpty && row['video_url'] == url;
-      if (sameSeries || sameUrl) return row;
-    }
-    return null;
+    return selectBestPlayableTask(
+      all,
+      seriesTitle: seriesTitle,
+      episodeTitle: episodeTitle,
+      url: url,
+      statusResolver: getStatus,
+    );
   }
 
   /// 按媒体类型统计当前离线下载库大小与数量

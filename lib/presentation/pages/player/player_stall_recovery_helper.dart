@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../../core/player/external_playback_fallback.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/player_recovery_coordinator.dart';
 import '../../../core/player/player_stall_watchdog.dart';
@@ -140,11 +141,14 @@ class PlayerStallRecoveryHelper {
       showOsd: showOsd,
     );
     if (!failedOver && isCurrentEpisode(request)) {
-      if (fallbackToExternalPlayer != null) {
+      if (hasRenderedFirstFrame) watchdog.markRecoveryExhausted();
+      final targetUrl = currentTrack?.url ?? resolvedPlayUrl;
+      final shouldAutoHandOff = ExternalPlaybackFallback.isPngDisguisedStream(targetUrl) ||
+          ExternalPlaybackFallback.isLikelyUnsupportedContainer(targetUrl);
+      if (shouldAutoHandOff && fallbackToExternalPlayer != null) {
         showOsd('内置播放器无法解码，尝试外部播放器', null);
         if (await fallbackToExternalPlayer()) return true;
       }
-      if (hasRenderedFirstFrame) watchdog.markRecoveryExhausted();
     }
     return failedOver;
   }

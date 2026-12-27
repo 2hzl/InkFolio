@@ -70,6 +70,10 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
   Future<void> _registerFromMarket(Set<String> registeredKeys) async {
     final chosen = await showPickMarketCapabilityDialog(context, registeredKeys: registeredKeys);
     if (chosen == null || !mounted) return;
+    if (!chosen.isCapabilityBase) {
+      _toast('该规则未标记为能力底座，请从「规则仓库」安装为普通程序', isError: true);
+      return;
+    }
     setState(() => _busy = true);
     try {
       final installed = await MarketService.instance.installOrUpdateRule(chosen);
@@ -467,12 +471,8 @@ class _CapabilityRegistrySidebarPaneState extends State<CapabilityRegistrySideba
       buildCapabilityCardActionButton(
         '向导',
         () => CapabilityBaseOnboardingDialog.show(
-          context,
-          capabilityKey: snap.key,
-          title: snap.title,
-          roles: snap.roles,
-          rule: snap.rule,
-          onOpenMarket: widget.onOpenMarketCapabilities,
+          context, capabilityKey: snap.key, title: snap.title, roles: snap.roles,
+          rule: snap.rule, onOpenMarket: widget.onOpenMarketCapabilities,
         ),
       ),
       buildCapabilityCardActionButton('编辑', () => _editRoles(snap)),

@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../database/sync_tombstone_helper.dart';
 import '../engine/audio_script_source_runner.dart';
+import '../engine/musicfree_plugin_runner.dart';
+import 'podcast_rss_catalog_helper.dart';
 import 'toolkit_models.dart';
 import 'unified_source_domain.dart';
 
@@ -131,6 +133,8 @@ class DslResourceSourceStore {
     current.removeWhere((e) => e.id == id);
     await _saveList(current);
     AudioScriptSourceRunner.invalidateBySourceId(id);
+    MusicFreePluginRunner.invalidateBySourceId(id);
+    PodcastRssCatalogHelper.invalidateBySourceId(id);
     await AppDatabase.instance.recordTombstone('dsl_resource_sources', id, entityTitle: removed.first.title);
   }
 
@@ -144,6 +148,8 @@ class DslResourceSourceStore {
     await _saveList(current);
     for (final item in removedItems) {
       AudioScriptSourceRunner.invalidateBySourceId(item.id);
+      MusicFreePluginRunner.invalidateBySourceId(item.id);
+      PodcastRssCatalogHelper.invalidateBySourceId(item.id);
       await AppDatabase.instance.recordTombstone('dsl_resource_sources', item.id, entityTitle: item.title);
     }
     return removedItems.length;
@@ -178,7 +184,11 @@ class DslResourceSourceStore {
       }
     }
     if (changed) {
-      if (!enabled) AudioScriptSourceRunner.invalidateBySourceId(id.trim());
+      if (!enabled) {
+        AudioScriptSourceRunner.invalidateBySourceId(id.trim());
+        MusicFreePluginRunner.invalidateBySourceId(id.trim());
+        PodcastRssCatalogHelper.invalidateBySourceId(id.trim());
+      }
       await _saveList(current);
     }
     return changed;
@@ -200,6 +210,8 @@ class DslResourceSourceStore {
       if (!enabled) {
         for (final id in ids) {
           AudioScriptSourceRunner.invalidateBySourceId(id);
+          MusicFreePluginRunner.invalidateBySourceId(id);
+          PodcastRssCatalogHelper.invalidateBySourceId(id);
         }
       }
       await _saveList(current);

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
+import '../../core/kernel/custom_slot_models.dart';
+import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/slot_mount_models.dart';
 import '../../domain/models/rule.dart';
+import 'domain_custom_slots_host.dart';
 import 'kernel_slot_action_runner.dart';
 import 'slot_carrier_host.dart';
 
@@ -100,37 +103,106 @@ class _HomeSurfaceSlotHostState extends State<HomeSurfaceSlotHost> {
     });
   }
 
+  void _scheduleHostContextSync(Brightness brightness) {
+    HikerRule? currentRule;
+    final rid = widget.currentRuleId?.trim() ?? '';
+    if (rid.isNotEmpty) {
+      for (final r in widget.rules) {
+        if (r.id == rid) {
+          currentRule = r;
+          break;
+        }
+      }
+    }
+    final nextBrightness = brightness == Brightness.dark ? 'dark' : 'light';
+    final nextRuleId = currentRule?.id ?? rid;
+    final nextRuleTitle = currentRule?.title ?? '';
+    final hub = HostSlotContextHub.instance;
+    if (hub.surface == 'home' &&
+        hub.currentRuleId == nextRuleId &&
+        hub.currentRuleTitle == nextRuleTitle &&
+        hub.themeBrightness == nextBrightness) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      HostSlotContextHub.instance.updateHostContext(
+        surface: 'home',
+        currentRuleId: nextRuleId,
+        currentRuleTitle: nextRuleTitle,
+        themeBrightness: nextBrightness,
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    _scheduleHostContextSync(brightness);
+    final listenable = Listenable.merge([
+      ContributionRegistry.instance,
+      UserCustomSlotStore.instance,
+    ]);
     return AnimatedBuilder(
-      animation: ContributionRegistry.instance,
+      animation: listenable,
       builder: (context, _) {
         final ext = ContributionRegistry.instance.extensions;
         _syncHomeRuleIfChanged(ext.activeHomeSurfaceKey);
         final active = ext.resolveActiveHomeSurface();
-        if (active == null) return widget.fallback;
-        final matchedRule = SlotCarrier.fromKey(active.carrier) == SlotCarrier.webBundle
-            ? null
-            : findRuleForSlotDescriptor(active, widget.rules);
-        if (matchedRule != null) return widget.fallback;
-        if (SlotCarrier.fromKey(active.carrier) == SlotCarrier.action) {
-          return widget.fallback;
+        final Widget baseView;
+        if (active == null) {
+          baseView = widget.fallback;
+        } else {
+          final matchedRule = SlotCarrier.fromKey(active.carrier) == SlotCarrier.webBundle
+              ? null
+              : findRuleForSlotDescriptor(active, widget.rules);
+          if (matchedRule != null ||
+              SlotCarrier.fromKey(active.carrier) == SlotCarrier.action) {
+            baseView = widget.fallback;
+          } else {
+            baseView = SlotCarrierHost(
+              descriptor: active,
+              readOnlyContext: {
+                'surface': 'home',
+                'host': HostSlotContextHub.instance.buildHostSnapshot(),
+              },
+            );
+          }
         }
-        return SlotCarrierHost(
-          descriptor: active,
-          readOnlyContext: const {'surface': 'home'},
+        final hasHomeCustom = resolveEnabledDomainCustomMounts(
+          CustomSlotDomainKey.home,
+          evalContext: const {'surface': 'home'},
+        ).isNotEmpty;
+        if (!hasHomeCustom) return baseView;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: baseView),
+            const DomainCustomSlotsHost(
+              domain: CustomSlotDomainKey.home,
+              readOnlyContext: {'surface': 'home'},
+            ),
+          ],
         );
       },
     );
   }
 }
 
-/// 侧边栏统一合并 `sidebar.panel` 与 `sidebar.nav` 插槽列表（按 `uniqueKey` 去重并按 `order` 排序）
+/// 侧边栏统一合并 `sidebar.panel`、`sidebar.nav` 与侧栏域已启用的 `custom.*` 插槽（按 `uniqueKey` 去重并按 `order` 排序）
 List<ContributedSlotDescriptor> resolveSidebarDynamicSlots() {
   final ext = ContributionRegistry.instance.extensions;
   final seen = <String>{};
   final merged = <ContributedSlotDescriptor>[];
-  for (final item in [...ext.resolveSlot('sidebar.panel'), ...ext.resolveSlot('sidebar.nav')]) {
+  final customItems = <ContributedSlotDescriptor>[
+    for (final cs in UserCustomSlotStore.instance.slotsForDomain(CustomSlotDomainKey.sidebar.key))
+      if (cs.enabled) ...ext.resolveSlot(cs.id),
+  ];
+  for (final item in [
+    ...ext.resolveSlot('sidebar.panel'),
+    ...ext.resolveSlot('sidebar.nav'),
+    ...customItems,
+  ]) {
     if (seen.add(item.uniqueKey)) merged.add(item);
   }
   merged.sort((a, b) => ext
@@ -148,6 +220,10 @@ Widget buildSidebarDynamicSlotHost({
   return Builder(
     builder: (ctx) => SlotCarrierHost(
       descriptor: descriptor,
+      readOnlyContext: {
+        'surface': 'sidebar',
+        'host': HostSlotContextHub.instance.buildHostSnapshot(),
+      },
       onActionTriggered: () => runKernelSlotActions(ctx, descriptor),
       onOpenHikerRule: () {
         final rid = '${descriptor.target['ruleId'] ?? descriptor.providerId}';

@@ -58,6 +58,7 @@ class HikerJsEngine {
 
   final HikerRule? Function(String title)? findInstalledRule;
   final Future<void> Function(String key, String? value)? persistVariable;
+  final void Function(String key, String? value)? memoryVariableHandler;
   final String Function(String url, Map<String, dynamic> options)? webViewFetch;
   final String Function(Map<String, dynamic> request)? httpFetchSync;
 
@@ -95,6 +96,7 @@ class HikerJsEngine {
     required this.rule,
     this.findInstalledRule,
     this.persistVariable,
+    this.memoryVariableHandler,
     this.webViewFetch,
     this.httpFetchSync,
     this.assets,
@@ -218,6 +220,7 @@ class HikerJsEngine {
       isDisposed: () => _isDisposed,
       findInstalledRule: findInstalledRule,
       persistVariable: persistVariable,
+      memoryVariableHandler: memoryVariableHandler,
       webViewFetch: webViewFetch,
       httpFetchSync: httpFetchSync ?? httpFetchHandler,
       httpFetchRawHandler: httpFetchRawHandler,

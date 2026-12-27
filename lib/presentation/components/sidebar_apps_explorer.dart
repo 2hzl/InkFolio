@@ -14,6 +14,7 @@ class SidebarAppsExplorer extends StatefulWidget {
   final ValueChanged<HikerRule> onLaunchRule;
   final VoidCallback onRefreshRules;
   final FocusNode pickerFocusNode;
+  final bool autofocus;
 
   const SidebarAppsExplorer({
     super.key,
@@ -25,6 +26,7 @@ class SidebarAppsExplorer extends StatefulWidget {
     required this.onLaunchRule,
     required this.onRefreshRules,
     required this.pickerFocusNode,
+    this.autofocus = false,
   });
 
   @override
@@ -138,6 +140,7 @@ class _SidebarAppsExplorerState extends State<SidebarAppsExplorer> {
                       onRefreshRules: widget.onRefreshRules,
                     ),
             showHeader: false,
+            autofocus: widget.autofocus,
             focusNode: widget.pickerFocusNode,
           ),
         ),

@@ -18,6 +18,7 @@ class WebBundlePermissionStore extends ChangeNotifier {
     'host.navigate',
     'host.openUrl',
     'storage.isolated',
+    'browser.debug',
   };
 
   static const Map<String, String> permissionLabels = {
@@ -31,31 +32,43 @@ class WebBundlePermissionStore extends ChangeNotifier {
     'host.navigate': '触发白名单页面导航动作',
     'host.openUrl': '调用系统浏览器打开外部链接',
     'host.toast': '展示宿主轻提示（节流 800ms）',
+    'browser.debug': '监听墨海浏览器控制台日志与网络请求（自动脱敏 Cookie/鉴权头），并允许在当前网页执行调试脚本',
   };
 
   static String labelOf(String permission) => permissionLabels[permission] ?? permission;
 
   final Map<String, ({Set<String> granted, Set<String> denied})> _records = {};
   bool _loaded = false;
+  Future<void>? _loadFuture;
   Future<String?> Function(String key)? _readOverride;
   Future<void> Function(String key, String value)? _writeOverride;
 
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
+  Future<void> ensureLoaded() {
+    if (_loaded) return Future<void>.value();
+    return _loadFuture ??= _loadInternal();
+  }
+
+  Future<void> _loadInternal() async {
     try {
       final raw = await (_readOverride?.call(storageKey) ?? AppDatabase.instance.getVar(storageKey));
-      if (raw == null || raw.trim().isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return;
-      _records.clear();
-      decoded.forEach((k, v) {
-        if (v is! Map) return;
-        final g = v['granted'] is List ? (v['granted'] as List).map((e) => '$e'.trim()).toSet() : <String>{};
-        final d = v['denied'] is List ? (v['denied'] as List).map((e) => '$e'.trim()).toSet() : <String>{};
-        _records['$k'] = (granted: g, denied: d);
-      });
-    } catch (_) {}
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          _records.clear();
+          decoded.forEach((k, v) {
+            if (v is! Map) return;
+            final g = v['granted'] is List ? (v['granted'] as List).map((e) => '$e'.trim()).toSet() : <String>{};
+            final d = v['denied'] is List ? (v['denied'] as List).map((e) => '$e'.trim()).toSet() : <String>{};
+            _records['$k'] = (granted: g, denied: d);
+          });
+        }
+      }
+      _loaded = true;
+    } catch (_) {
+      _loaded = true;
+    } finally {
+      _loadFuture = null;
+    }
   }
 
   Future<void> _persist() async {
@@ -124,6 +137,16 @@ class WebBundlePermissionStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 只读返回指定 `providerId` 的已授予与已拒绝敏感权限副本
+  ({Set<String> granted, Set<String> denied}) recordOf(String providerId) {
+    final cur = _records[providerId];
+    if (cur == null) return (granted: <String>{}, denied: <String>{});
+    return (
+      granted: Set<String>.from(cur.granted),
+      denied: Set<String>.from(cur.denied),
+    );
+  }
+
   @visibleForTesting
   void configureForTest({
     Future<String?> Function(String key)? read,
@@ -131,6 +154,7 @@ class WebBundlePermissionStore extends ChangeNotifier {
   }) {
     _records.clear();
     _loaded = false;
+    _loadFuture = null;
     _readOverride = read;
     _writeOverride = write;
   }

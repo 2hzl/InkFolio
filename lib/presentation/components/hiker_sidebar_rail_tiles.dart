@@ -1,34 +1,35 @@
 import 'package:flutter/material.dart';
 import '../../core/guide/feature_guide_anchor_registry.dart';
 import '../../core/kernel/contribution_models.dart';
+import '../../core/kernel/contribution_registry.dart';
+import '../../core/kernel/slot_shortcut_codec.dart';
+import '../kernel/slot_icon_view.dart';
 import 'hiker_sidebar_secondary_pane.dart';
+import 'sidebar_visibility_policy.dart';
 import 'tv_focusable_card.dart';
 
-IconData resolveDynamicSidebarSlotIcon(String? icon) => switch (icon?.trim()) {
-      'live_tv' || 'tv' => Icons.live_tv_rounded,
-      'headphones' || 'headset' || 'music_note' => Icons.headphones_rounded,
-      'groups' || 'group' || 'together' || 'cast' => Icons.groups_2_outlined,
-      'chat' || 'forum' => Icons.forum_outlined,
-      'public' || 'globe' || 'browser' || 'web' => Icons.public_rounded,
-      _ => Icons.extension_outlined,
-    };
+IconData resolveDynamicSidebarSlotIcon(String? icon) => resolveExtendedSlotIcon(icon);
 
 Widget buildSidebarRailTile({
   required Key key,
   required String label,
-  required IconData icon,
+  IconData? icon,
+  Widget? iconWidget,
+  String? tooltip,
   required String? badge,
   required bool selected,
   required bool compact,
   bool iconOnly = false,
+  bool isExternal = false,
   required bool isTv,
   required bool isDark,
   required ThemeData theme,
   required VoidCallback onTap,
 }) {
   final colors = theme.colorScheme;
+  final effectiveTip = tooltip ?? (iconOnly ? label : '');
   return Tooltip(
-    message: iconOnly ? label : '',
+    message: effectiveTip,
     child: TvFocusable(
       key: key,
       onTap: onTap,
@@ -52,7 +53,12 @@ Widget buildSidebarRailTile({
                 margin: EdgeInsets.only(right: iconOnly ? 3 : 5),
                 decoration: BoxDecoration(color: colors.primary, borderRadius: BorderRadius.circular(2)),
               ),
-            Icon(icon, size: compact || iconOnly ? 16 : 17, color: selected ? colors.primary : theme.hintColor),
+            iconWidget ??
+                Icon(
+                  icon ?? Icons.extension_outlined,
+                  size: compact || iconOnly ? 16 : 17,
+                  color: selected ? colors.primary : theme.hintColor,
+                ),
             if (!iconOnly) ...[
               const SizedBox(width: 5),
               Expanded(
@@ -71,6 +77,15 @@ Widget buildSidebarRailTile({
                 Text(
                   badge,
                   style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: selected ? colors.primary : theme.hintColor),
+                ),
+              if (isExternal && !compact)
+                Padding(
+                  padding: const EdgeInsets.only(left: 3),
+                  child: Icon(
+                    Icons.north_east_rounded,
+                    size: 12,
+                    color: theme.hintColor.withOpacity(0.62),
+                  ),
                 ),
             ],
           ],
@@ -94,71 +109,139 @@ List<Widget> buildSidebarRailWidgets({
   required ValueChanged<SidebarNavSection> onSelectSection,
   required ValueChanged<String> onSelectDynamicSlot,
 }) {
-  final groupedOrder = <({String key, String title, Set<SidebarNavSection> sections})>[
-    (key: 'watch', title: '常看', sections: {SidebarNavSection.history, SidebarNavSection.downloads}),
-    (key: 'apps', title: '应用', sections: {SidebarNavSection.apps, SidebarNavSection.sources, SidebarNavSection.capabilities, SidebarNavSection.slots}),
-    (key: 'share', title: '共享', sections: {SidebarNavSection.share}),
-    (key: 'tools', title: '工具', sections: {SidebarNavSection.more, SidebarNavSection.guide, SidebarNavSection.feedback, SidebarNavSection.sponsor}),
-    (key: 'settings', title: '设置', sections: {SidebarNavSection.settings}),
+  Widget buildEntry(
+    ({SidebarNavSection id, String label, IconData icon, String? badge}) entry,
+  ) =>
+      FeatureGuideAnchor(
+        anchorId: navAnchorId(entry.id),
+        child: buildSidebarRailTile(
+          key: ValueKey('sidebar_nav_${entry.id.name}'),
+          label: entry.label,
+          icon: entry.icon,
+          badge: entry.badge,
+          selected: activeDynamicKey == null && activeSection == entry.id,
+          compact: compact,
+          iconOnly: iconOnly,
+          isExternal: entry.id == SidebarNavSection.sources ||
+              entry.id == SidebarNavSection.slots,
+          isTv: isTv,
+          isDark: isDark,
+          theme: theme,
+          onTap: () => onSelectSection(entry.id),
+        ),
+      );
+
+  const supportSections = {
+    SidebarNavSection.feedback,
+  };
+  final coreEntries = entries
+      .where((e) =>
+          !isDeveloperOnlySidebarSection(e.id) &&
+          !supportSections.contains(e.id))
+      .toList();
+  final devEntries =
+      entries.where((e) => isDeveloperOnlySidebarSection(e.id)).toList();
+  final supportEntries =
+      entries.where((e) => supportSections.contains(e.id)).toList();
+
+  final items = <Widget>[
+    for (final entry in coreEntries) buildEntry(entry),
   ];
 
-  Widget buildEntry(dynamic entry) => FeatureGuideAnchor(
-        anchorId: navAnchorId(entry.id as SidebarNavSection),
-        child: buildSidebarRailTile(
-          key: ValueKey('sidebar_nav_${(entry.id as SidebarNavSection).name}'),
-          label: entry.label as String,
-          icon: entry.icon as IconData,
-          badge: entry.badge as String?,
-          selected: activeDynamicKey == null && activeSection == entry.id,
+  if (dynamicPanels.isNotEmpty) {
+    final ext = ContributionRegistry.instance.extensions;
+    for (final slot in dynamicPanels) {
+      final effIcon = ext.effectiveIconOf(slot);
+      final sc =
+          ext.effectiveShortcutOf(slot.uniqueKey, authorDefault: slot.shortcut);
+      final baseLabel = slot.label.isNotEmpty ? slot.label : slot.id;
+      items.add(
+        buildSidebarRailTile(
+          key: ValueKey('sidebar_dyn_${slot.uniqueKey}'),
+          label: baseLabel,
+          iconWidget: SlotIconView(
+            icon: effIcon,
+            size: compact || iconOnly ? 16 : 17,
+            color: activeDynamicKey == slot.uniqueKey
+                ? theme.colorScheme.primary
+                : theme.hintColor,
+          ),
+          tooltip: sc != null
+              ? SlotShortcutCodec.formatWithShortcut(baseLabel, sc)
+              : (iconOnly ? baseLabel : ''),
+          badge: null,
+          selected: activeDynamicKey == slot.uniqueKey,
           compact: compact,
           iconOnly: iconOnly,
           isTv: isTv,
           isDark: isDark,
           theme: theme,
-          onTap: () => onSelectSection(entry.id as SidebarNavSection),
+          onTap: () => onSelectDynamicSlot(slot.uniqueKey),
         ),
       );
+    }
+  }
 
-  final items = <Widget>[];
-  for (final grp in groupedOrder) {
-    final grpEntries = entries.where((e) => grp.sections.contains(e.id)).toList();
-    if (grpEntries.isEmpty && !(grp.key == 'apps' && dynamicPanels.isNotEmpty)) continue;
+  if (devEntries.isNotEmpty) {
     items.add(
       Padding(
-        key: ValueKey('sidebar_group_${grp.key}'),
-        padding: EdgeInsets.fromLTRB(iconOnly ? 6 : (compact ? 6 : 10), items.isEmpty ? 2 : 8, 4, 2),
+        key: const ValueKey('sidebar_group_developer'),
+        padding: EdgeInsets.fromLTRB(
+            iconOnly ? 6 : (compact ? 6 : 10), 10, iconOnly ? 6 : 8, 2),
         child: iconOnly
-            ? Divider(height: 6, thickness: 0.6, color: theme.dividerColor.withOpacity(0.5))
-            : Text(
-                grp.title,
-                style: TextStyle(fontSize: isTv ? 11 : 10, fontWeight: FontWeight.w700, color: theme.hintColor.withOpacity(0.75)),
+            ? Divider(
+                height: 6,
+                thickness: 0.6,
+                color: theme.dividerColor.withOpacity(0.5),
+              )
+            : Row(
+                children: [
+                  Text(
+                    '开发者',
+                    style: TextStyle(
+                      fontSize: isTv ? 11 : 10,
+                      fontWeight: FontWeight.w700,
+                      color: theme.hintColor.withOpacity(0.75),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Divider(
+                      height: 1,
+                      thickness: 0.6,
+                      color: theme.dividerColor.withOpacity(0.45),
+                    ),
+                  ),
+                ],
               ),
       ),
     );
-    for (final entry in grpEntries) {
+    for (final entry in devEntries) {
       items.add(buildEntry(entry));
     }
-    if (grp.key == 'apps') {
-      for (final slot in dynamicPanels) {
-        items.add(
-          buildSidebarRailTile(
-            key: ValueKey('sidebar_dyn_${slot.uniqueKey}'),
-            label: slot.label.isNotEmpty ? slot.label : slot.id,
-            icon: resolveDynamicSidebarSlotIcon(slot.icon),
-            badge: null,
-            selected: activeDynamicKey == slot.uniqueKey,
-            compact: compact,
-            iconOnly: iconOnly,
-            isTv: isTv,
-            isDark: isDark,
-            theme: theme,
-            onTap: () => onSelectDynamicSlot(slot.uniqueKey),
-          ),
-        );
-      }
+  }
+
+  if (supportEntries.isNotEmpty) {
+    items.add(
+      Padding(
+        padding: EdgeInsets.fromLTRB(
+            iconOnly ? 6 : (compact ? 6 : 10), 8, iconOnly ? 6 : 8, 2),
+        child: Divider(
+          height: 6,
+          thickness: 0.6,
+          color: theme.dividerColor.withOpacity(0.45),
+        ),
+      ),
+    );
+    for (final entry in supportEntries) {
+      items.add(buildEntry(entry));
     }
   }
+
   return [
-    for (var i = 0; i < items.length; i++) ...[if (i > 0) const SizedBox(height: 2), items[i]],
+    for (var i = 0; i < items.length; i++) ...[
+      if (i > 0) const SizedBox(height: 2),
+      items[i],
+    ],
   ];
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/dsl/dsl_role_dispatcher.dart';
 import '../../core/toolkits/dsl_capability_install_helper.dart';
 import '../components/tv_focusable_card.dart';
 
@@ -72,6 +73,7 @@ class CapabilityPluginCard extends StatelessWidget {
   final VoidCallback onInstall;
   final VoidCallback onOpen;
   final ValueChanged<bool> onToggle;
+  final void Function(String role, bool enabled)? onToggleRole;
 
   const CapabilityPluginCard({
     super.key,
@@ -82,6 +84,7 @@ class CapabilityPluginCard extends StatelessWidget {
     required this.onInstall,
     required this.onOpen,
     required this.onToggle,
+    this.onToggleRole,
   });
 
   @override
@@ -89,10 +92,17 @@ class CapabilityPluginCard extends StatelessWidget {
     final theme = Theme.of(context);
     final req = plugin.requirement;
     final active = plugin.isActiveForHost;
-    final statusColor = active
-        ? const Color(0xFF10B981)
-        : (plugin.installed ? theme.hintColor : (req.required ? const Color(0xFFF59E0B) : theme.colorScheme.primary));
-    final statusText = active ? '已启用' : (plugin.installed ? '已停用' : '未安装');
+    final partial = plugin.isPartiallyActiveForHost;
+    final statusColor = partial
+        ? const Color(0xFF0EA5E9)
+        : active
+            ? const Color(0xFF10B981)
+            : (plugin.installed ? theme.hintColor : (req.required ? const Color(0xFFF59E0B) : theme.colorScheme.primary));
+    final statusText = partial
+        ? '部分启用 (${plugin.activeRolesForHost.length}/${plugin.rolesProvided.length})'
+        : active
+            ? '已启用'
+            : (plugin.installed ? '已停用' : '未安装');
 
     return TvFocusable(
       scaleMultiplier: 1.0,
@@ -156,6 +166,24 @@ class CapabilityPluginCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 11, color: theme.hintColor.withOpacity(0.8)),
                   ),
+                  if (plugin.installed && plugin.rolesProvided.length >= 2 && allowToggle && onToggleRole != null) ...[
+                    const SizedBox(height: 8),
+                    ExcludeFocus(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final role in plugin.rolesProvided)
+                            _RoleToggleChip(
+                              label: DslRoleDispatcher.roleDisplayName(role),
+                              enabled: plugin.activeRolesForHost.contains(role),
+                              busy: busy,
+                              onTap: () => onToggleRole!(role, !plugin.activeRolesForHost.contains(role)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -178,6 +206,58 @@ class CapabilityPluginCard extends StatelessWidget {
                   onTap: busy ? null : onInstall,
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RoleToggleChip extends StatelessWidget {
+  final String label;
+  final bool enabled;
+  final bool busy;
+  final VoidCallback onTap;
+
+  const _RoleToggleChip({
+    required this.label,
+    required this.enabled,
+    required this.busy,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = enabled ? const Color(0xFF10B981) : theme.hintColor;
+    return InkWell(
+      onTap: busy ? null : onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: accent.withOpacity(enabled ? 0.14 : 0.08),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: accent.withOpacity(enabled ? 0.45 : 0.25), width: 0.8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              enabled ? Icons.check_circle_rounded : Icons.remove_circle_outline_rounded,
+              size: 12,
+              color: accent,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: enabled ? theme.colorScheme.onSurface : theme.hintColor,
+                decoration: enabled ? null : TextDecoration.lineThrough,
+              ),
+            ),
           ],
         ),
       ),

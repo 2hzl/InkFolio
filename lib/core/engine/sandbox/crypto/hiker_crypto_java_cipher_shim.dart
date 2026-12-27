@@ -1,11 +1,12 @@
 import 'hiker_crypto_aes_ctr_shim.dart';
+import 'hiker_crypto_digest_mac_shim.dart';
 
 /// JS 层 ECDH、MessageDigest、Mac、Cipher 与 BouncyCastle 密码学垫片脚本
 class HikerCryptoJavaCipherShim {
   HikerCryptoJavaCipherShim._();
 
   static String build() {
-    return HikerCryptoAesCtrShim.build() + r'''
+    return HikerCryptoAesCtrShim.build() + HikerCryptoDigestMacShim.build() + r'''
       // 5. ECDH + X.509/PKCS8 (保留原有 spec 构造器)
       var realSpec = {
         X509EncodedKeySpec: function(encoded) {
@@ -124,63 +125,7 @@ class HikerCryptoJavaCipherShim {
         }
       };
 
-      // 6. MessageDigest (SHA-256 返回 byte[] / Int8Array)
-      global.java.security.MessageDigest = {
-        getInstance: function(algo) {
-          var _buf = [];
-          return {
-            reset: function() { _buf = []; },
-            update: function(data) {
-              if (!data) return;
-              for (var i = 0; i < data.length; i++) _buf.push(data[i] & 0xff);
-            },
-            digest: function(input) {
-              var data = input || _buf;
-              _buf = [];
-              var hexIn = _bytesToHex(data);
-              if (typeof CryptoJS !== 'undefined' && CryptoJS.SHA256) {
-                var words = CryptoJS.enc.Hex.parse(hexIn);
-                var hashHex = CryptoJS.SHA256(words).toString(CryptoJS.enc.Hex);
-                var out = new Int8Array(hashHex.length / 2);
-                for (var i = 0; i < hashHex.length; i += 2) {
-                  var b = parseInt(hashHex.substr(i, 2), 16);
-                  out[i / 2] = b > 127 ? b - 256 : b;
-                }
-                return out;
-              }
-              return new Int8Array(32);
-            }
-          };
-        }
-      };
-
-      // 7. Mac (HmacSHA256 返回 byte[] / Int8Array)
-      global.javax.crypto.Mac = {
-        getInstance: function(algo) {
-          var _keyBytes = null;
-          return {
-            init: function(keySpec) {
-              _keyBytes = (keySpec && keySpec.getEncoded) ? keySpec.getEncoded() : (keySpec ? (keySpec.key || keySpec) : null);
-            },
-            doFinal: function(dataBytes) {
-              var keyHex = _bytesToHex(_keyBytes);
-              var dataHex = _bytesToHex(dataBytes);
-              if (typeof CryptoJS !== 'undefined' && CryptoJS.HmacSHA256) {
-                var keyWords = CryptoJS.enc.Hex.parse(keyHex);
-                var dataWords = CryptoJS.enc.Hex.parse(dataHex);
-                var hmacHex = CryptoJS.HmacSHA256(dataWords, keyWords).toString(CryptoJS.enc.Hex);
-                var out = new Int8Array(hmacHex.length / 2);
-                for (var i = 0; i < hmacHex.length; i += 2) {
-                  var b = parseInt(hmacHex.substr(i, 2), 16);
-                  out[i / 2] = b > 127 ? b - 256 : b;
-                }
-                return out;
-              }
-              return new Int8Array(32);
-            }
-          };
-        }
-      };
+      // MessageDigest & Mac 由 HikerCryptoDigestMacShim 提供
 
       // 7. SecretKeySpec & IvParameterSpec & GCMParameterSpec 兼容
       var realCryptoSpec = {
@@ -383,9 +328,11 @@ class HikerCryptoJavaCipherShim {
         this.aad = aad;
       };
       global.Packages.org.bouncycastle.crypto.modes.ChaCha20Poly1305 = function() {
-        var _pKey = null, _pNonce = null, _pAad = null;
+        var _pKey = null, _pNonce = null, _pAad = null, _forEnc = false, _pending = [];
         return {
           init: function(forEncryption, params) {
+            _forEnc = Boolean(forEncryption);
+            _pending = [];
             if (params) {
               _pKey = params.key;
               _pNonce = params.nonce;
@@ -393,23 +340,45 @@ class HikerCryptoJavaCipherShim {
             }
           },
           processBytes: function(inArr, inOff, len, outArr, outOff) {
-            var ct = inArr.slice ? inArr.slice(inOff, inOff + len) : inArr;
+            var start = inOff || 0;
+            var end = start + (len !== undefined ? len : ((inArr && inArr.length) || 0) - start);
+            for (var i = start; i < end; i++) _pending.push(inArr[i] & 0xff);
+            // 保留单次调用即刻回填兼容性，同时记录待 doFinal 处理的完整缓冲
+            if (outArr && !_forEnc && _pending.length >= 16) {
+              var payload = JSON.stringify({
+                keyHex: _bytesToHex(_pKey),
+                nonceHex: _bytesToHex(_pNonce),
+                dataB64: _bytesToB64(_pending),
+                aadHex: _bytesToHex(_pAad)
+              });
+              var raw = sendMessage('__native_chacha20_poly1305_decrypt', payload);
+              var arr = [];
+              try { arr = JSON.parse(raw); } catch (_) {}
+              if (arr.length > 0) {
+                for (var j = 0; j < arr.length; j++) outArr[(outOff || 0) + j] = arr[j];
+                _pending = [];
+                return arr.length;
+              }
+            }
+            return 0;
+          },
+          doFinal: function(outArr, outOff) {
+            if (_pending.length === 0) return 0;
+            var channel = _forEnc ? '__native_chacha20_poly1305_encrypt' : '__native_chacha20_poly1305_decrypt';
             var payload = JSON.stringify({
               keyHex: _bytesToHex(_pKey),
               nonceHex: _bytesToHex(_pNonce),
-              ctB64: _bytesToB64(ct),
+              dataB64: _bytesToB64(_pending),
               aadHex: _bytesToHex(_pAad)
             });
-            var raw = sendMessage('__native_chacha20_poly1305_decrypt', payload);
+            _pending = [];
+            var raw = sendMessage(channel, payload);
             var arr = [];
             try { arr = JSON.parse(raw); } catch (_) {}
-            for (var i = 0; i < arr.length; i++) {
-              outArr[outOff + i] = arr[i];
+            if (outArr) {
+              for (var i = 0; i < arr.length; i++) outArr[(outOff || 0) + i] = arr[i];
             }
             return arr.length;
-          },
-          doFinal: function(outArr, outOff) {
-            return 0;
           }
         };
       };

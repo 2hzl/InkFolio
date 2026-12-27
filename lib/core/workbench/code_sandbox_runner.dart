@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
-import 'package:flutter_js/flutter_js.dart';
 import '../network/http_client.dart';
 import 'code_environment_config.dart';
 import 'code_language.dart';
+import 'js_sandbox_executor.dart';
 
 /// 代码沙箱单次运行真实结果（绝不伪造输出）
 class CodeExecutionResult {
@@ -59,6 +59,10 @@ class CodeSandboxRunner {
           exitCode: 0,
           engineLabel: 'WebView 实时引擎',
         );
+      case CodeLanguage.json:
+        return _validateJson(code);
+      case CodeLanguage.markdown:
+        return _inspectMarkdown(code);
       case CodeLanguage.python:
       case CodeLanguage.go:
       case CodeLanguage.java:
@@ -85,68 +89,76 @@ class CodeSandboxRunner {
     }
   }
 
-  /// 在内嵌 QuickJS / JavaScriptCore 引擎中真实执行 JS 并采集 console 与返回值
-  static Future<CodeExecutionResult> runJavaScript(String code) async {
+  /// 校验 JSON 语法并输出结构摘要与美化文本
+  static CodeExecutionResult _validateJson(String code) {
     final sw = Stopwatch()..start();
-    final runtime = getJavascriptRuntime(xhr: false);
     try {
-      const setup = '''
-        globalThis.__wb_logs = [];
-        globalThis.console = {
-          log: function() { globalThis.__wb_logs.push(Array.prototype.slice.call(arguments).map(String).join(' ')); },
-          info: function() { globalThis.__wb_logs.push('[INFO] ' + Array.prototype.slice.call(arguments).map(String).join(' ')); },
-          warn: function() { globalThis.__wb_logs.push('[WARN] ' + Array.prototype.slice.call(arguments).map(String).join(' ')); },
-          error: function() { globalThis.__wb_logs.push('[ERROR] ' + Array.prototype.slice.call(arguments).map(String).join(' ')); }
-        };
-      ''';
-      runtime.evaluate(setup);
-      final res = runtime.evaluate(code);
-      final logsRes = runtime.evaluate('JSON.stringify(globalThis.__wb_logs || [])');
+      final decoded = jsonDecode(code);
+      final pretty = const JsonEncoder.withIndent('  ').convert(decoded);
+      final byteLen = utf8.encode(code).length;
+      final summary = decoded is Map
+          ? '顶层类型: Object · 键数: ${decoded.length} · 大小: $byteLen B'
+          : (decoded is List
+              ? '顶层类型: Array · 项数: ${decoded.length} · 大小: $byteLen B'
+              : '顶层类型: ${decoded.runtimeType} · 大小: $byteLen B');
       sw.stop();
-
-      var logs = '';
-      try {
-        final decoded = jsonDecode(logsRes.stringResult);
-        if (decoded is List) {
-          logs = decoded.map((e) => e.toString()).join('\n');
-        }
-      } catch (_) {}
-
-      if (res.isError) {
-        return CodeExecutionResult(
-          success: false,
-          stdout: logs,
-          stderr: res.stringResult,
-          exitCode: 1,
-          durationMs: sw.elapsedMilliseconds,
-          engineLabel: '内置脚本引擎',
-        );
-      }
-
-      final retStr = res.stringResult;
       return CodeExecutionResult(
         success: true,
-        stdout: logs,
-        returnValue: (retStr.isEmpty || retStr == 'null' || retStr == 'undefined') ? null : retStr,
+        stdout: 'JSON 语法校验通过\n$summary',
+        returnValue: pretty,
         exitCode: 0,
         durationMs: sw.elapsedMilliseconds,
-        engineLabel: '内置脚本引擎',
+        engineLabel: '内置 JSON 校验器',
       );
-    } catch (e) {
+    } on FormatException catch (e) {
       sw.stop();
+      final offset = e.offset;
+      var loc = '';
+      if (offset != null && offset >= 0 && offset <= code.length) {
+        final prefix = code.substring(0, offset);
+        final line = '\n'.allMatches(prefix).length + 1;
+        final lastNl = prefix.lastIndexOf('\n');
+        final col = lastNl < 0 ? offset + 1 : offset - lastNl;
+        loc = ' (Ln $line, Col $col)';
+      }
       return CodeExecutionResult(
         success: false,
-        stderr: '$e',
+        stderr: 'JSON 语法错误$loc: ${e.message}',
         exitCode: 1,
         durationMs: sw.elapsedMilliseconds,
-        engineLabel: '内置脚本引擎',
+        engineLabel: '内置 JSON 校验器',
       );
-    } finally {
-      try {
-        runtime.dispose();
-      } catch (_) {}
     }
   }
+
+  /// 统计 Markdown 结构并提示实时预览
+  static CodeExecutionResult _inspectMarkdown(String code) {
+    final sw = Stopwatch()..start();
+    final lines = code.replaceAll('\r\n', '\n').split('\n');
+    var headings = 0;
+    var codeFences = 0;
+    for (final line in lines) {
+      final t = line.trimLeft();
+      if (RegExp(r'^#{1,6}\s+').hasMatch(t)) headings++;
+      if (t.startsWith('```')) codeFences++;
+    }
+    final codeBlocks = codeFences ~/ 2;
+    sw.stop();
+    return CodeExecutionResult(
+      success: true,
+      stdout: 'Markdown 文档统计 · 行数: ${lines.length} · 字符: ${code.length} · 标题: $headings · 代码块: $codeBlocks\n请切至「预览视图」实时查看渲染效果。',
+      exitCode: 0,
+      durationMs: sw.elapsedMilliseconds,
+      engineLabel: '内置 Markdown 引擎',
+    );
+  }
+
+  /// 在隔离 QuickJS / JavaScriptCore 引擎中真实执行 JS 并采集 console、Promise 与返回值
+  static Future<CodeExecutionResult> runJavaScript(
+    String code, {
+    Duration timeout = JsSandboxExecutor.defaultTimeout,
+  }) =>
+      JsSandboxExecutor.run(code, timeout: timeout);
 
   static Future<CodeExecutionResult> _runLocalProcess({
     required CodeLanguage language,
@@ -158,13 +170,21 @@ class CodeSandboxRunner {
     try {
       if (language == CodeLanguage.python) {
         final script = File('${tempDir.path}${Platform.pathSeparator}main.py');
-        await script.writeAsString(code);
+        await script.writeAsString(code, encoding: utf8);
         final bins = [config.effectivePythonBin, if (config.pythonPath.trim().isEmpty) 'python3'];
-        return await _execFirstAvailableBin(bins, [script.path], tempDir.path, sw, '本机 Python CLI', language);
+        return await _execFirstAvailableBin(
+          bins,
+          [script.path],
+          tempDir.path,
+          sw,
+          '本机 Python CLI',
+          language,
+          environment: const {'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8'},
+        );
       }
       if (language == CodeLanguage.go) {
         final src = File('${tempDir.path}${Platform.pathSeparator}main.go');
-        await src.writeAsString(code);
+        await src.writeAsString(code, encoding: utf8);
         return await _execFirstAvailableBin(
           [config.effectiveGoBin],
           ['run', src.path],
@@ -177,7 +197,7 @@ class CodeSandboxRunner {
       final clsMatch = RegExp(r'public\s+class\s+([A-Za-z_][A-Za-z0-9_]*)').firstMatch(code);
       final clsName = clsMatch?.group(1) ?? 'Main';
       final javaFile = File('${tempDir.path}${Platform.pathSeparator}$clsName.java');
-      await javaFile.writeAsString(code);
+      await javaFile.writeAsString(code, encoding: utf8);
       final compileRes = await _execFirstAvailableBin(
         [config.effectiveJavacBin],
         ['-encoding', 'UTF-8', javaFile.path],
@@ -189,7 +209,7 @@ class CodeSandboxRunner {
       if (!compileRes.success) return compileRes;
       final runRes = await _execFirstAvailableBin(
         [config.effectiveJavaBin],
-        ['-cp', tempDir.path, clsName],
+        ['-Dfile.encoding=UTF-8', '-Dsun.stdout.encoding=UTF-8', '-Dsun.stderr.encoding=UTF-8', '-cp', tempDir.path, clsName],
         tempDir.path,
         sw,
         '本机 JDK (${config.effectiveJavacBin} + ${config.effectiveJavaBin})',
@@ -216,23 +236,62 @@ class CodeSandboxRunner {
     String workDir,
     Stopwatch sw,
     String label,
-    CodeLanguage language,
-  ) async {
+    CodeLanguage language, {
+    Map<String, String>? environment,
+  }) async {
+    const maxOutputBytes = 512 * 1024;
     ProcessException? lastNotFound;
     for (final bin in bins) {
       if (bin.trim().isEmpty) continue;
+      Process? proc;
       try {
-        final proc = await Process.run(bin, args, workingDirectory: workDir).timeout(const Duration(seconds: 25));
+        proc = await Process.start(
+          bin,
+          args,
+          workingDirectory: workDir,
+          environment: environment,
+        );
+        final outBytes = <int>[];
+        final errBytes = <int>[];
+        var outTrunc = false;
+        var errTrunc = false;
+        final outDone = proc.stdout.listen((chunk) {
+          if (outBytes.length < maxOutputBytes) {
+            final take = (maxOutputBytes - outBytes.length).clamp(0, chunk.length);
+            outBytes.addAll(chunk.take(take));
+            if (take < chunk.length) outTrunc = true;
+          } else {
+            outTrunc = true;
+          }
+        }).asFuture<void>();
+        final errDone = proc.stderr.listen((chunk) {
+          if (errBytes.length < maxOutputBytes) {
+            final take = (maxOutputBytes - errBytes.length).clamp(0, chunk.length);
+            errBytes.addAll(chunk.take(take));
+            if (take < chunk.length) errTrunc = true;
+          } else {
+            errTrunc = true;
+          }
+        }).asFuture<void>();
+        final exitCode = await proc.exitCode.timeout(const Duration(seconds: 25));
+        await Future.wait([outDone, errDone]).timeout(const Duration(seconds: 2), onTimeout: () => const []);
         sw.stop();
+        const decoder = Utf8Codec(allowMalformed: true);
+        final stdoutStr = decoder.decode(outBytes) + (outTrunc ? '\n…(输出超过 512KB 已截断)' : '');
+        final stderrStr = decoder.decode(errBytes) + (errTrunc ? '\n…(错误输出超过 512KB 已截断)' : '');
         return CodeExecutionResult(
-          success: proc.exitCode == 0,
-          stdout: proc.stdout.toString(),
-          stderr: proc.stderr.toString(),
-          exitCode: proc.exitCode,
+          success: exitCode == 0,
+          stdout: stdoutStr,
+          stderr: stderrStr,
+          exitCode: exitCode,
           durationMs: sw.elapsedMilliseconds,
           engineLabel: label,
         );
       } on TimeoutException {
+        try {
+          proc?.kill(ProcessSignal.sigkill);
+          await proc?.exitCode.timeout(const Duration(seconds: 2));
+        } catch (_) {}
         sw.stop();
         return CodeExecutionResult(
           success: false,

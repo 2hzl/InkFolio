@@ -178,6 +178,13 @@ void main() {
     });
 
     testWidgets('侧边栏独立「规则分享」入口可切入分享视图，且我的/别人分享卡片均可展示并导入', (tester) async {
+      CloudAuthService.instance.setSessionForTesting(
+        token: 'tok',
+        userId: '1',
+        username: 'alice',
+        loggedIn: true,
+        offlineGuestMode: false,
+      );
       await tester.binding.setSurfaceSize(const Size(430, 760));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 

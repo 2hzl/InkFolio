@@ -158,15 +158,16 @@ void main() {
           ),
         ),
       );
-      for (int i = 0; i < 20 && find.text('最近小程序 (2)').evaluate().isEmpty; i++) {
+      for (int i = 0; i < 20 && find.text('云盘君').evaluate().isEmpty; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
       }
 
       expect(find.text('最近浏览'), findsOneWidget);
-      expect(find.text('最近小程序 (2)'), findsOneWidget);
-      expect(find.text('播放足迹 (0)'), findsOneWidget);
-      expect(find.text('我的收藏 (0)'), findsOneWidget);
+      expect(find.text('最近'), findsOneWidget);
+      expect(find.text('足迹'), findsOneWidget);
+      expect(find.text('收藏'), findsOneWidget);
+      expect(find.textContaining('('), findsNothing);
       expect(find.text('云盘君'), findsOneWidget);
       expect(find.text('聚阅'), findsOneWidget);
 

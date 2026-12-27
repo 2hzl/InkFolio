@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import '../../../core/config/workspace_mode_preferences.dart';
 import '../../../core/guide/feature_guide_anchor_registry.dart';
 import '../../../core/guide/feature_guide_models.dart';
 import '../../../core/market/tutorial_guide_service.dart';
@@ -7,6 +8,7 @@ import '../tv_focusable_card.dart';
 import '../../pages/market/plaza_author_profile_sheet.dart';
 import '../../pages/market/plaza_comment_tile.dart';
 import '../../pages/sync/cloud_auth_subpage.dart';
+import '../../pages/sync/contact_us_dialog.dart';
 import 'developer_manual_entry_card.dart';
 import 'tutorial_share_dialog.dart';
 import 'tutorial_video_preview_dialog.dart';
@@ -57,14 +59,20 @@ class _TutorialGuideSidebarPaneState extends State<TutorialGuideSidebarPane> {
   void initState() {
     super.initState();
     CloudAuthService.instance.addListener(_onAuthChanged);
+    WorkspaceModePreferences.instance.addListener(_onModeChanged);
     _load();
   }
 
   @override
   void dispose() {
     CloudAuthService.instance.removeListener(_onAuthChanged);
+    WorkspaceModePreferences.instance.removeListener(_onModeChanged);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _onModeChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onAuthChanged() {
@@ -161,7 +169,10 @@ class _TutorialGuideSidebarPaneState extends State<TutorialGuideSidebarPane> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final offlineOnly = CloudAuthService.instance.isOfflineOnlyMode;
+    final auth = CloudAuthService.instance;
+    final offlineOnly = auth.isOfflineOnlyMode;
+    final showDevManual = WorkspaceModePreferences.instance
+        .effectiveDeveloperModeFor(isLoggedIn: auth.isLoggedIn);
 
     return Column(
       children: [
@@ -169,10 +180,17 @@ class _TutorialGuideSidebarPaneState extends State<TutorialGuideSidebarPane> {
           padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
           child: Row(
             children: [
-              Icon(Icons.ondemand_video_outlined, size: 18, color: colors.primary),
+              Icon(Icons.help_outline_rounded, size: 18, color: colors.primary),
               const SizedBox(width: 6),
               const Expanded(
-                child: Text('教程引导', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                child: Text('帮助与教程', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              ),
+              IconButton(
+                key: const ValueKey('tutorial_open_contact_btn'),
+                icon: const Icon(Icons.forum_outlined, size: 17),
+                tooltip: '联系我们',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => ContactUsDialog.show(context, launcherOverride: widget.launcherOverride),
               ),
               if (!offlineOnly && _policy.allowUserShare && _policy.showVideoGuides)
                 FilledButton.tonalIcon(
@@ -201,8 +219,10 @@ class _TutorialGuideSidebarPaneState extends State<TutorialGuideSidebarPane> {
             children: [
               if (_policy.showBuiltinGuide) ...[
                 _buildBuiltinSection(theme, colors),
-                const SizedBox(height: 10),
-                DeveloperManualEntryCard(onCloseSidebar: widget.onCloseSidebar),
+                if (showDevManual) ...[
+                  const SizedBox(height: 10),
+                  DeveloperManualEntryCard(onCloseSidebar: widget.onCloseSidebar),
+                ],
                 const SizedBox(height: 14),
               ],
               if (_policy.showVideoGuides) ...[
@@ -367,6 +387,12 @@ class _TutorialGuideSidebarPaneState extends State<TutorialGuideSidebarPane> {
     );
   }
 
+  Widget _tagChip(String text, Color bg, Color fg) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(5)),
+        child: Text(text, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: fg)),
+      );
+
   Widget _buildVideoCard(ThemeData theme, ColorScheme colors, TutorialGuideItem item, bool offlineOnly) {
     final isBili = item.platform == 'BILIBILI';
     final platColor = isBili ? Colors.pinkAccent : colors.primary;
@@ -396,23 +422,9 @@ class _TutorialGuideSidebarPaneState extends State<TutorialGuideSidebarPane> {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(color: platColor.withOpacity(0.14), borderRadius: BorderRadius.circular(5)),
-                  child: Text(isBili ? 'B站' : item.platform, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: platColor)),
-                ),
-                if (item.official)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(color: colors.primary.withOpacity(0.14), borderRadius: BorderRadius.circular(5)),
-                    child: Text('官方', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: colors.primary)),
-                  ),
-                if (item.pinned)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(color: Colors.amber.withOpacity(0.18), borderRadius: BorderRadius.circular(5)),
-                    child: const Text('置顶', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.orange)),
-                  ),
+                _tagChip(isBili ? 'B站' : item.platform, platColor.withOpacity(0.14), platColor),
+                if (item.official) _tagChip('官方', colors.primary.withOpacity(0.14), colors.primary),
+                if (item.pinned) _tagChip('置顶', Colors.amber.withOpacity(0.18), Colors.orange),
                 Text(_catLabels[item.category] ?? item.category, style: TextStyle(fontSize: 11, color: theme.hintColor)),
                 if (item.durationText.isNotEmpty) Text(item.durationText, style: TextStyle(fontSize: 11, color: theme.hintColor)),
               ],
@@ -454,11 +466,8 @@ class _TutorialGuideSidebarPaneState extends State<TutorialGuideSidebarPane> {
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                       child: Row(
                         children: [
-                          Icon(
-                            item.likedByMe ? Icons.thumb_up_rounded : Icons.thumb_up_outlined,
-                            size: 14,
-                            color: item.likedByMe ? colors.primary : theme.hintColor,
-                          ),
+                          Icon(item.likedByMe ? Icons.thumb_up_rounded : Icons.thumb_up_outlined,
+                              size: 14, color: item.likedByMe ? colors.primary : theme.hintColor),
                           const SizedBox(width: 4),
                           Text('${item.likeCount}', style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
                         ],

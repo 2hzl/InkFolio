@@ -343,8 +343,8 @@ void main() {
       final baseTileWidth = tester.getSize(find.byKey(const ValueKey('sidebar_nav_history'))).width;
 
       for (final target in [
-        find.byKey(const ValueKey('sidebar_nav_feedback')),
-        find.byKey(const ValueKey('sidebar_nav_sponsor')),
+        find.byKey(const ValueKey('sidebar_nav_guide')),
+        find.byKey(const ValueKey('sidebar_nav_apps')),
         find.text('一起听·看'),
         find.byKey(const ValueKey('sidebar_nav_history')),
       ]) {

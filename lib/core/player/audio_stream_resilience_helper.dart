@@ -50,18 +50,23 @@ class AudioStreamResilienceHelper {
     return trimmed;
   }
 
-  /// 为纯听抽取或直播音频流启用 `vid=no`，免除视频解码/窗口创建开销实现后台连播
+  /// 识别音轨直链因签名过期/鉴权失效导致的 401/403/410 报错
+  static bool isExpiredUrlError(String rawError) {
+    final lower = rawError.trim().toLowerCase();
+    if (lower.isEmpty) return false;
+    return RegExp(r'\b(401|403|410)\b|forbidden|unauthorized|expired|signature').hasMatch(lower);
+  }
+
+  /// 为纯听抽取或常规音轨显式同步 `vid` 属性（`no` / `auto`），防止单例 `_player` 跨曲目粘滞污染
   static Future<void> applyAudioOnlyDriverProperties(
     Player? player, {
     required bool extractAudioOnly,
     required bool isLive,
   }) async {
-    if (player == null || (!extractAudioOnly && !isLive)) return;
+    if (player == null) return;
     try {
       final dynamic platform = player.platform;
-      if (extractAudioOnly) {
-        await platform.setProperty('vid', 'no');
-      }
+      await platform.setProperty('vid', extractAudioOnly ? 'no' : 'auto');
     } catch (e) {
       debugPrint('[AudioStreamResilience] 设置纯音抽音属性跳过: $e');
     }

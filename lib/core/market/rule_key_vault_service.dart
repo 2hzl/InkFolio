@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../database/app_database.dart';
 import '../network/http_client.dart';
 import '../network/smart_http_executor.dart';
+import 'market_service.dart';
 
 /// 密钥库服务实例实体
 class ServiceSecret {
@@ -50,8 +52,8 @@ class ServiceSecret {
 
 /// 集中密钥库与凭据管理中枢 (RuleKeyVaultService)
 ///
-/// 从第三方规则仓库 cloudcat223/deepcloud-rules 的 keys-index.json / keys/vault.json 动态同步凭据，
-/// 支持 evalPrivateJS 动态密钥池自动追加与多源服务密钥动态下发。
+/// 遵循零硬编码仓库地址原则：仅从云端下发或当前已激活的规则仓库 URL
+/// 动态推导同级 `keys-index.json` 多路镜像；未绑定仓库时静默跳过。
 typedef RuleVaultSnapshot = (List<String>, Map<String, ServiceSecret>);
 
 class RuleKeyVaultService {
@@ -59,17 +61,68 @@ class RuleKeyVaultService {
   factory RuleKeyVaultService() => instance;
   RuleKeyVaultService._internal();
 
-  /// 与 PC 端、MarketService 一致的多路镜像加速源
-  static const List<String> keyVaultSources = [
-    'https://fastly.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/keys-index.json',
-    'https://ghproxy.net/https://raw.githubusercontent.com/cloudcat223/deepcloud-rules/main/keys-index.json',
-    'https://testingcf.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/keys-index.json',
-    'https://cdn.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/keys-index.json',
-    'https://raw.githubusercontent.com/cloudcat223/deepcloud-rules/main/keys-index.json',
-  ];
+  static const String _boundRepoKey = 'bound_rule_repo_url';
+
+  @visibleForTesting
+  List<String>? debugSourcesOverride;
+
+  @visibleForTesting
+  Future<String?> Function()? debugActiveRepoUrlProvider;
 
   @visibleForTesting
   Future<String?> Function(String url, CancelToken cancelToken)? debugFetchOverride;
+
+  /// 根据已绑定的规则仓库地址动态推导同级 `keys-index.json` 多路镜像候选
+  static List<String> deriveVaultMirrorUrls(String rawRepoUrl) {
+    final clean = rawRepoUrl.trim();
+    if (clean.isEmpty) return const [];
+    final uri = Uri.tryParse(clean);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return const [];
+    }
+    final ghRoot = RegExp(r'^https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$').firstMatch(clean);
+    String keysUrl;
+    if (ghRoot != null) {
+      keysUrl = 'https://raw.githubusercontent.com/${ghRoot.group(1)}/${ghRoot.group(2)}/main/keys-index.json';
+    } else if (RegExp(r'/(?:rules[-_]?index|repo[-_]?index)\.json$', caseSensitive: false).hasMatch(uri.path)) {
+      final replacedPath = uri.path.replaceFirst(
+        RegExp(r'(?:rules[-_]?index|repo[-_]?index)\.json$', caseSensitive: false),
+        'keys-index.json',
+      );
+      keysUrl = Uri(
+        scheme: uri.scheme,
+        userInfo: uri.userInfo,
+        host: uri.host,
+        port: uri.hasPort ? uri.port : null,
+        path: replacedPath,
+      ).toString();
+    } else {
+      final normalized = clean.endsWith('/') ? clean.substring(0, clean.length - 1) : clean;
+      keysUrl = '$normalized/keys-index.json';
+    }
+    return MarketService.buildMirrorUrls(keysUrl);
+  }
+
+  /// 解析当前有效的密钥库远端镜像列表（未绑仓返回空列表）
+  Future<List<String>> resolveVaultSources() async {
+    final override = debugSourcesOverride;
+    if (override != null) return List.unmodifiable(override);
+    String? repoUrl;
+    if (debugActiveRepoUrlProvider != null) {
+      repoUrl = await debugActiveRepoUrlProvider!();
+    } else if (AppDatabase.instance.isDatabaseOpen) {
+      try {
+        repoUrl = await MarketService.instance.getSubscriptionUrl();
+      } catch (_) {}
+      if (repoUrl == null || repoUrl.trim().isEmpty) {
+        try {
+          repoUrl = await AppDatabase.instance.getVar(_boundRepoKey);
+        } catch (_) {}
+      }
+    }
+    if (repoUrl == null || repoUrl.trim().isEmpty) return const [];
+    return deriveVaultMirrorUrls(repoUrl);
+  }
 
   /// 内存缓存密钥
   final List<String> _evalPrivateKeys = [
@@ -139,9 +192,11 @@ class RuleKeyVaultService {
     return Map<String, dynamic>.from(s.credentials);
   }
 
-  /// 异步从远端密钥库并发竞速拉取并注入本地引擎（消除串行超时等待）
+  /// 异步从当前已绑定仓库的密钥库并发竞速拉取并注入本地引擎（未绑仓时静默跳过）
   Future<bool> syncVault({bool force = false}) async {
     if (_isSynced && !force) return true;
+    final sources = await resolveVaultSources();
+    if (sources.isEmpty) return false;
     final now = DateTime.now().millisecondsSinceEpoch;
     // 5 分钟冷却期，避免多 Isolate 连续触发全量镜像超时报警
     if (!force && (now - _lastSyncAttempt) < 300000) return false;
@@ -149,7 +204,7 @@ class RuleKeyVaultService {
 
     final completer = Completer<bool>();
     final cancelToken = CancelToken();
-    var remaining = keyVaultSources.length;
+    var remaining = sources.length;
 
     Future<void> probeSource(String base) async {
       final sep = base.contains('?') ? '&' : '?';
@@ -196,7 +251,7 @@ class RuleKeyVaultService {
       }
     }
 
-    for (final base in keyVaultSources) {
+    for (final base in sources) {
       unawaited(probeSource(base));
     }
     return completer.future;

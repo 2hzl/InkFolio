@@ -148,6 +148,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
       onLaunchRule: onLaunchRule,
       onRefreshRules: onRefreshRules,
       pickerFocusNode: pickerFocusNode,
+      autofocus: autofocus && DeviceProfile.isTv(context),
       searchBarBuilder: (onEnterBatchMode) => _buildSearchRow(
         context,
         theme,
@@ -170,6 +171,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
     final barHeight = isTv ? 44.0 : 35.0;
     return LayoutBuilder(
       builder: (context, constraints) {
+        final ultraTight = constraints.maxWidth < 155;
         final tight = constraints.maxWidth < 260;
         return Row(
           children: [
@@ -195,7 +197,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
                           child: Row(
                             children: [
                               Icon(Icons.search_rounded, size: isTv ? 20 : 15, color: theme.hintColor),
-                              const SizedBox(width: 5),
+                              if (!ultraTight) const SizedBox(width: 5),
                               Expanded(
                                 child: Focus(
                                   onKeyEvent: (_, event) {
@@ -209,7 +211,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
                                   child: TextField(
                                     controller: searchController,
                                     focusNode: searchFocusNode,
-                                    autofocus: autofocus && !isMobileTouch && section == SidebarNavSection.apps,
+                                    autofocus: autofocus && !isTv && !isMobileTouch && section == SidebarNavSection.apps,
                                     textAlignVertical: TextAlignVertical.center,
                                     style: TextStyle(fontSize: isTv ? 15 : 12.5),
                                     decoration: InputDecoration(
@@ -236,18 +238,20 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
                         ),
                       ),
                     ),
-                    Container(
-                      width: 1,
-                      height: isTv ? 20 : 16,
-                      color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.10),
-                    ),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: tight ? 84 : 116),
-                      child: FeatureGuideAnchor(
-                        anchorId: FeatureGuideAnchors.sidebarAppsGroup,
-                        child: _buildGroupDropdown(height: barHeight),
+                    if (!ultraTight) ...[
+                      Container(
+                        width: 1,
+                        height: isTv ? 20 : 16,
+                        color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.10),
                       ),
-                    ),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: tight ? 72 : 116),
+                        child: FeatureGuideAnchor(
+                          anchorId: FeatureGuideAnchors.sidebarAppsGroup,
+                          child: _buildGroupDropdown(height: barHeight),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

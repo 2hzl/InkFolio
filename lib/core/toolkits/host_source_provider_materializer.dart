@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import '../dsl/dsl_expression_and_extractors.dart';
 import '../engine/audio_script_source_runner.dart';
+import '../engine/musicfree_plugin_runner.dart';
 import '../engine/neutral_source_injection_bridge.dart';
 import '../kernel/contribution_models.dart';
 import '../kernel/contribution_registry.dart';
@@ -125,6 +126,16 @@ class HostSourceProviderMaterializer {
       if (role == DanmakuSourceBridge.roleDanmaku && entry.kind == DanmakuSourceBridge.kindApi) {
         return _invokeDanmakuApiEntry(entry, params);
       }
+      if (entry.kind == 'musicfree_plugin') {
+        if (SourceCircuitBreaker.instance.isOpen(entry.id)) return null;
+        final out = await _invokeMusicFreeEntry(entry, role, params, dio);
+        if (out != null) {
+          SourceCircuitBreaker.instance.recordSuccess(entry.id);
+        } else {
+          SourceCircuitBreaker.instance.recordFailure(entry.id);
+        }
+        return out;
+      }
       if (entry.kind == 'audio_custom_script' && role == 'audio-resolver') {
         final rawAction = '${params['action'] ?? 'musicUrl'}'.trim();
         final action = (rawAction == 'lyric' || rawAction == 'pic') ? rawAction : 'musicUrl';
@@ -247,5 +258,43 @@ class HostSourceProviderMaterializer {
       }
     }
     return null;
+  }
+
+  static Future<dynamic> _invokeMusicFreeEntry(
+    ToolkitResourceEntry entry,
+    String role,
+    Map<String, dynamic> params,
+    Dio dio,
+  ) async {
+    final action = '${params['action'] ?? ''}'.trim();
+    if (role == 'audio-search') {
+      final kw = '${params['keyword'] ?? params['title'] ?? params['query'] ?? ''}'.trim();
+      final page = int.tryParse('${params['page'] ?? 1}') ?? 1;
+      final type = '${params['type'] ?? 'music'}'.trim();
+      return MusicFreePluginRunner.search(entry, kw, dio, page: page, type: type);
+    }
+    if (role == 'audio-discover') {
+      if (params['topListItem'] is Map) {
+        return MusicFreePluginRunner.getTopListDetail(
+          entry,
+          Map<String, dynamic>.from(params['topListItem'] as Map),
+          dio,
+          page: int.tryParse('${params['page'] ?? 1}') ?? 1,
+        );
+      }
+      return MusicFreePluginRunner.getTopLists(entry, dio);
+    }
+    final musicItem = params['musicItem'] is Map
+        ? Map<String, dynamic>.from(params['musicItem'] as Map)
+        : <String, dynamic>{
+            'id': '${params['songId'] ?? params['id'] ?? ''}'.trim(),
+            'title': '${params['title'] ?? params['name'] ?? ''}'.trim(),
+            'artist': '${params['artist'] ?? params['singer'] ?? ''}'.trim(),
+          };
+    if (role == 'lyrics-provider' || action == 'lyric') {
+      return MusicFreePluginRunner.getLyric(entry, musicItem, dio);
+    }
+    final quality = '${params['quality'] ?? 'standard'}'.trim();
+    return MusicFreePluginRunner.getMediaSource(entry, musicItem, quality, dio);
   }
 }

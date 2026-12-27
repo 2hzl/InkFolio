@@ -26,6 +26,7 @@ class UnifiedSourceDomain {
 
   static const Set<String> audioKinds = {
     'audio_custom_script',
+    'musicfree_plugin',
     'audio_api',
     'audio_discover',
   };
@@ -75,6 +76,9 @@ class UnifiedSourceDomain {
         'hls_ad_rule' => '去广',
         'danmaku_api' => '弹幕',
         'danmaku_rule' => '弹幕',
+        'musicfree_plugin' => '音乐插件',
+        'podcast_rss' => '播客',
+        'stremio_addon' => 'Stremio',
         _ => '',
       };
 
@@ -99,7 +103,8 @@ class UnifiedSourceDomain {
   }) {
     if (explicitDomain.trim().isNotEmpty) return normalize(explicitDomain);
     if (audioKinds.contains(kind)) return audio;
-    if (kind == 'audiobook_source') return audiobook;
+    if (kind == 'audiobook_source' || kind == 'podcast_rss') return audiobook;
+    if (kind == 'stremio_addon') return video;
     if (kind == 'book_source') return novel;
     if (kind == 'comic_source') return comic;
     if (kind == 'webdav' || kind == 'alist' || kind == 'alipan' || kind == 'quark') {
@@ -125,6 +130,12 @@ class UnifiedSourceDomain {
     switch (kind) {
       case 'audio_custom_script':
         return const ['audio-resolver'];
+      case 'musicfree_plugin':
+        return const ['audio-search', 'audio-resolver', 'audio-discover', 'lyrics-provider'];
+      case 'podcast_rss':
+        return const ['audiobook-source'];
+      case 'stremio_addon':
+        return const ['catalog-provider', 'searchable-source'];
       case 'audio_discover':
         return const ['audio-discover'];
       case 'audio_api':
@@ -149,6 +160,7 @@ class AudioScriptMetadata {
   final String author;
   final List<String> platforms;
   final bool looksLikeAudioScript;
+  final bool isMusicFreePlugin;
 
   const AudioScriptMetadata({
     this.name = '',
@@ -157,6 +169,7 @@ class AudioScriptMetadata {
     this.author = '',
     this.platforms = const [],
     this.looksLikeAudioScript = false,
+    this.isMusicFreePlugin = false,
   });
 
   static AudioScriptMetadata parse(String rawCode) {
@@ -166,26 +179,40 @@ class AudioScriptMetadata {
       final m = RegExp('@$tag\\s+([^\\r\\n*]+)').firstMatch(code);
       return m?.group(1)?.trim() ?? '';
     }
+    String pickLiteral(String field) {
+      final m = RegExp("""\\b$field\\s*:\\s*['"]([^'"]{1,64})['"]""").firstMatch(code);
+      return m?.group(1)?.trim() ?? '';
+    }
 
     final hasLxBridge = code.contains('globalThis.lx') ||
         (code.contains('lx.on(') && code.contains('EVENT_NAMES')) ||
         RegExp(r'\blx\s*\.\s*on\s*\(').hasMatch(code);
+    final hasCjsExport = code.contains('module.exports') || code.contains('exports.');
+    final hasMusicFreeHooks = hasCjsExport &&
+        !hasLxBridge &&
+        (code.contains('getMediaSource') || (code.contains('platform') && RegExp(r'\bsearch\s*[:(]').hasMatch(code)));
     final hasGenericAudioHook =
-        code.contains('module.exports') && (code.contains('musicUrl') || code.contains('resolveAudio'));
-    final looksAudio = hasLxBridge || hasGenericAudioHook;
+        hasCjsExport && (code.contains('musicUrl') || code.contains('resolveAudio'));
+    final looksAudio = hasLxBridge || hasGenericAudioHook || hasMusicFreeHooks;
 
     final platforms = <String>[];
     for (final p in const ['kw', 'kg', 'tx', 'wy', 'mg']) {
       if (RegExp("['\"]$p['\"]").hasMatch(code)) platforms.add(p);
     }
 
+    final tagName = pickTag('name');
+    final platformName = hasMusicFreeHooks ? pickLiteral('platform') : '';
+    final tagVersion = pickTag('version');
+    final tagAuthor = pickTag('author');
+
     return AudioScriptMetadata(
-      name: pickTag('name'),
-      version: pickTag('version'),
+      name: tagName.isNotEmpty ? tagName : platformName,
+      version: tagVersion.isNotEmpty ? tagVersion : (hasMusicFreeHooks ? pickLiteral('version') : ''),
       description: pickTag('description'),
-      author: pickTag('author'),
+      author: tagAuthor.isNotEmpty ? tagAuthor : (hasMusicFreeHooks ? pickLiteral('author') : ''),
       platforms: platforms,
       looksLikeAudioScript: looksAudio,
+      isMusicFreePlugin: hasMusicFreeHooks,
     );
   }
 }

@@ -8,6 +8,7 @@ import '../network/http_client.dart';
 import '../player/hiker_media_action.dart';
 import '../router/hiker_action_parser.dart';
 import '../toolkits/netdisk_share_resolver.dart';
+import 'dsl_capability_policy.dart';
 import 'dsl_episode_params_helper.dart';
 import 'dsl_isolate_executor.dart';
 import 'dsl_role_dispatcher.dart';
@@ -159,6 +160,11 @@ class DslEpisodePlayResolver {
     };
   }
 
+  static DslIsolateExecutor _createTrustedExecutor() => DslIsolateExecutor(
+        appResolver: DslAppRepository.resolveAppById,
+        capabilityPolicy: DslCapabilityPolicy.silentTrusted(),
+      );
+
   static Future<dynamic> _executePipeline(
     Map<String, dynamic> pageParams,
     String rawUrl, {
@@ -199,7 +205,7 @@ class DslEpisodePlayResolver {
     cancelled?.whenComplete(() {
       if (!token.isCancelled) token.cancel('cancelled');
     });
-    final outcome = await DslIsolateExecutor().execute(
+    final outcome = await _createTrustedExecutor().execute(
       pkg,
       pipelineName,
       scope,
@@ -254,6 +260,7 @@ class DslEpisodePlayResolver {
             expanded.addAll(resolved);
             continue;
           }
+          if (isBareNetdiskShareUrl(entry.url)) continue;
         }
         expanded.add(entry);
       }
@@ -330,7 +337,7 @@ class DslEpisodePlayResolver {
               },
               'fallback': null,
             },
-            DslIsolateExecutor(),
+            _createTrustedExecutor(),
             cancelToken: token,
             bypassCache: bypassCache,
           );
@@ -359,7 +366,7 @@ class DslEpisodePlayResolver {
                 },
                 'fallback': null,
               },
-              DslIsolateExecutor(),
+              _createTrustedExecutor(),
               cancelToken: token,
               bypassCache: bypassCache,
             );

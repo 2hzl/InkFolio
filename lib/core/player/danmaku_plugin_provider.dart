@@ -39,6 +39,21 @@ class DanmakuPluginProvider {
   static final DanmakuPluginProvider instance = DanmakuPluginProvider._();
   DanmakuPluginProvider._();
 
+  /// 判定目标地址是否属于直播流（排除 VOD 弹幕自动搜片以免浪费请求与刷屏超时）
+  static bool isLiveStreamCandidate(String videoUrl, {Map<String, dynamic>? extra}) {
+    if (extra?['isLive'] == true || '${extra?['mediaType'] ?? ''}'.trim().toLowerCase() == 'live') {
+      return true;
+    }
+    final clean = videoUrl.split('#').first.split('?').first.trim().toLowerCase();
+    if (clean.isEmpty) return false;
+    if (clean.startsWith('rtmp://') || clean.startsWith('rtmps://') || clean.startsWith('rtsp://')) {
+      return true;
+    }
+    const vodExts = ['.mp4', '.mkv', '.mov', '.avi', '.webm'];
+    if (vodExts.any(clean.endsWith)) return false;
+    return clean.endsWith('.flv') || clean.contains('/live/');
+  }
+
   /// 执行本地 30 分钟缓存优先 + 五级弹幕自动识别与装载管道
   Future<DanmakuMatchResult?> loadDanmaku({
     required String videoUrl,
@@ -87,6 +102,11 @@ class DanmakuPluginProvider {
     final directResult = await _tryExtractDirectDanmaku(videoUrl: videoUrl, extra: extra);
     if (directResult != null && directResult.items.isNotEmpty) {
       return persistAndReturn(directResult);
+    }
+
+    // 直播流跳过点播剧集弹幕自动搜片（避免拿主播名去 dm盒子 超时报错）
+    if (isLiveStreamCandidate(videoUrl, extra: extra)) {
+      return null;
     }
 
     // Stage 0b: 本地物理视频同目录同名 `.xml` 伴生弹幕
@@ -381,7 +401,8 @@ class DanmakuPluginProvider {
     if (danmakuTarget == null || danmakuTarget.trim().isEmpty) {
       final match = RegExp(r'[;#]danma?ku=([^;#&]+)', caseSensitive: false).firstMatch(videoUrl);
       if (match != null) {
-        danmakuTarget = Uri.decodeComponent(match.group(1) ?? '');
+        final raw = match.group(1) ?? '';
+        try { danmakuTarget = Uri.decodeComponent(raw); } catch (_) { danmakuTarget = raw; }
       }
     }
     if (danmakuTarget == null || danmakuTarget.trim().isEmpty) return null;

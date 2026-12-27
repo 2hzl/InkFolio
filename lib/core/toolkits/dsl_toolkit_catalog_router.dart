@@ -10,6 +10,7 @@ import 'dsl_resource_pack_store.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_widget_tmdb_router.dart';
 import 'emby_jellyfin_client.dart';
+import 'ext_source_catalog_router.dart';
 import 'ios_jar_runtime_bridge.dart';
 import 'lan_tvbox_relay_helper.dart';
 import 'live_playlist_catalog_helper.dart';
@@ -44,21 +45,10 @@ class DslToolkitCatalogRouter {
     if (toolkit == 'pythonSpider') {
       return NeutralWorkerRuntimeBridge.executePythonSpider(step);
     }
-    if (toolkit == 'nodeWorker') {
-      return NeutralWorkerRuntimeBridge.executeNodeWorker(step, dio,
-          cancelToken: cancelToken);
-    }
-    if (toolkit == 'androidJarBridge') {
-      return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step);
-    }
-    if (toolkit == 'widget') {
-      return DslWidgetTmdbRouter.queryWidgetToolkit(action, step, dio,
-          cancelToken: cancelToken);
-    }
-    if (toolkit == 'tmdb') {
-      return DslWidgetTmdbRouter.queryTmdbToolkit(action, step, dio,
-          cancelToken: cancelToken);
-    }
+    if (toolkit == 'nodeWorker') return NeutralWorkerRuntimeBridge.executeNodeWorker(step, dio, cancelToken: cancelToken);
+    if (toolkit == 'androidJarBridge') return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step);
+    if (toolkit == 'widget') return DslWidgetTmdbRouter.queryWidgetToolkit(action, step, dio, cancelToken: cancelToken);
+    if (toolkit == 'tmdb') return DslWidgetTmdbRouter.queryTmdbToolkit(action, step, dio, cancelToken: cancelToken);
     const extToolkits = {
       'catvod',
       'tracker',
@@ -398,6 +388,9 @@ class DslToolkitCatalogRouter {
           cover: cover,
           dio: dio,
           cancelToken: cancelToken);
+    }
+    if (ExtSourceCatalogRouter.handlesKind(entry.kind)) {
+      return ExtSourceCatalogRouter.handleStage(entry, stage: stage, step: step, dio: dio, cancelToken: cancelToken);
     }
     return const [];
   }

@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../../core/browser/browser_dsl_store.dart';
 import '../../../core/dsl/dsl_web_embed_controller.dart';
+import '../../../core/kernel/contribution_models.dart';
 import '../../../domain/dsl/deep_page_models.dart';
 import '../../dsl/dsl_web_embed_widget.dart';
+import '../../kernel/browser_slot_hosts.dart';
 import 'quark_browser_bars.dart';
 import 'quark_browser_models.dart';
 import 'quark_browser_overlays.dart';
@@ -84,6 +86,7 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
   String _mountedWebUrl = '';
   String _mountedWebUa = 'desktop';
   bool _hasMountedWeb = false;
+  ContributedSlotDescriptor? _activeSlotPanel;
   int _seq = 1;
 
   QuarkTabEntry get _activeTab =>
@@ -290,7 +293,20 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
       unawaited(_openBookmarksSheet());
     } else if (v == 'history') {
       unawaited(_openHistorySheet());
+    } else if (v == 'devtools') {
+      _toggleFirstBrowserSlot();
     }
+  }
+
+  void _toggleFirstBrowserSlot() {
+    final slots = resolveBrowserToolbarSlots();
+    if (slots.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('暂未挂载浏览器扩展，可在「插槽管理 → 浏览器」导入或挂载')),
+      );
+      return;
+    }
+    _toggleBrowserSlot(slots.first);
   }
 
   void _openTabSwitcher() => unawaited(showQuarkTabSwitcherSheet(
@@ -303,11 +319,43 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
         onCloseAll: _closeAllTabs,
       ));
 
+  void _toggleBrowserSlot(ContributedSlotDescriptor slot) {
+    if (MediaQuery.sizeOf(context).width < 840) {
+      unawaited(openBrowserSlotBottomSheet(context,
+          descriptor: slot, currentUrl: _activeTab.url, currentTitle: _activeTab.displayTitle));
+      return;
+    }
+    setState(() => _activeSlotPanel = _activeSlotPanel?.uniqueKey == slot.uniqueKey ? null : slot);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isMobile = MediaQuery.sizeOf(context).width < 640;
+    final width = MediaQuery.sizeOf(context).width;
+    final isMobile = width < 640;
     final tab = _activeTab;
     final showingStart = _showStart || tab.isStartPage;
+    final slotButtons = BrowserToolbarSlotButtons(activeSlotKey: _activeSlotPanel?.uniqueKey, onTogglePanel: _toggleBrowserSlot);
+
+    final mainStack = IndexedStack(
+      index: showingStart ? 0 : 1,
+      sizing: StackFit.expand,
+      children: [
+        QuarkBrowserStartPage(
+          engines: _engines,
+          activeEngine: _activeEngine,
+          shortcuts: _mergedShortcuts(),
+          onSelectEngine: (e) => setState(() => _activeEngine = e),
+          onSubmitSearch: _submitInput,
+          onOpenShortcut: (s) => _navigateActiveTab(s.url, title: s.title),
+          onAddShortcut: () => unawaited(_addShortcut()),
+          onDeleteShortcut: (s) => unawaited(() async {
+            await BrowserDslStore.instance.deleteBookmark(s.id);
+            await _refreshStore();
+          }()),
+        ),
+        if (_hasMountedWeb) _buildSingleStableWebView() else const SizedBox.shrink(),
+      ],
+    );
 
     return Column(
       children: [
@@ -319,6 +367,7 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
             showStart: showingStart,
             isBookmarked: _currentBookmarked,
             tabCount: _tabs.length,
+            trailingSlot: slotButtons,
             onBack: () => _cmd('goBack'),
             onForward: () => _cmd('goForward'),
             onReload: () => _cmd('reload'),
@@ -331,25 +380,14 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
         if (!showingStart && tab.loading && tab.progress < 100)
           LinearProgressIndicator(value: tab.progress > 0 ? tab.progress / 100.0 : null, minHeight: 2),
         Expanded(
-          child: IndexedStack(
-            index: showingStart ? 0 : 1,
-            sizing: StackFit.expand,
-            children: [
-              QuarkBrowserStartPage(
-                engines: _engines,
-                activeEngine: _activeEngine,
-                shortcuts: _mergedShortcuts(),
-                onSelectEngine: (e) => setState(() => _activeEngine = e),
-                onSubmitSearch: _submitInput,
-                onOpenShortcut: (s) => _navigateActiveTab(s.url, title: s.title),
-                onAddShortcut: () => unawaited(_addShortcut()),
-                onDeleteShortcut: (s) => unawaited(() async {
-                  await BrowserDslStore.instance.deleteBookmark(s.id);
-                  await _refreshStore();
-                }()),
-              ),
-              if (_hasMountedWeb) _buildSingleStableWebView() else const SizedBox.shrink(),
-            ],
+          child: BrowserResizableSlotLayout(
+            browserBody: mainStack,
+            activeSlot: _activeSlotPanel,
+            currentUrl: tab.url,
+            currentTitle: tab.displayTitle,
+            onCloseSlot: () => setState(() => _activeSlotPanel = null),
+            onShortcutToggle: _toggleFirstBrowserSlot,
+            onToggleSpecificSlot: _toggleBrowserSlot,
           ),
         ),
         if (isMobile)
@@ -357,6 +395,7 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
             tab: tab,
             showStart: showingStart,
             tabCount: _tabs.length,
+            trailingSlot: slotButtons,
             onBack: () => _cmd('goBack'),
             onForward: () => _cmd('goForward'),
             onHome: _goHome,
@@ -437,10 +476,7 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
       context,
       bookmarks: _savedBookmarks,
       onOpenUrl: (u) => _navigateActiveTab(u),
-      onDeleteBookmark: (id) => unawaited(() async {
-        await BrowserDslStore.instance.deleteBookmark(id);
-        await _refreshStore();
-      }()),
+      onDeleteBookmark: (id) => unawaited(BrowserDslStore.instance.deleteBookmark(id).then((_) => _refreshStore())),
       onAddBookmark: () => unawaited(_addShortcut()),
     );
   }
@@ -452,14 +488,8 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
       context,
       history: _history,
       onOpenUrl: (u) => _navigateActiveTab(u),
-      onDeleteItem: (id) => unawaited(() async {
-        await BrowserDslStore.instance.deleteHistoryItem(id);
-        await _refreshStore();
-      }()),
-      onClearAll: () => unawaited(() async {
-        await BrowserDslStore.instance.clearHistory();
-        await _refreshStore();
-      }()),
+      onDeleteItem: (id) => unawaited(BrowserDslStore.instance.deleteHistoryItem(id).then((_) => _refreshStore())),
+      onClearAll: () => unawaited(BrowserDslStore.instance.clearHistory().then((_) => _refreshStore())),
     );
   }
 }

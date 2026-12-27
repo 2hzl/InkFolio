@@ -1,4 +1,5 @@
 import '../../domain/dsl/deep_page_models.dart';
+import 'app_slot_host_scanner.dart';
 
 enum ViewerCarrier { dsl, webSurface, builtin }
 
@@ -101,6 +102,7 @@ class ContributedSlotDescriptor {
   final String slot;
   final String label;
   final String? icon;
+  final String? shortcut;
   final String? when;
   final int order;
   final Map<String, dynamic>? action;
@@ -119,6 +121,7 @@ class ContributedSlotDescriptor {
     required this.slot,
     this.label = '',
     this.icon,
+    this.shortcut,
     this.when,
     this.order = 100,
     this.action,
@@ -208,6 +211,7 @@ class ContributionBundle {
   final List<ContributedProviderDescriptor> providers;
   final List<ContributedThemeDescriptor> themes;
   final List<ContributedMcpToolDescriptor> mcpTools;
+  final List<DeclaredAppSlotMeta> declaredAppSlots;
   final Set<String> replacedAppIds;
   final bool hasUiPages;
 
@@ -220,6 +224,7 @@ class ContributionBundle {
     this.providers = const [],
     this.themes = const [],
     this.mcpTools = const [],
+    this.declaredAppSlots = const [],
     this.replacedAppIds = const {},
     this.hasUiPages = false,
   });
@@ -301,6 +306,7 @@ class ContributionBundle {
               slot: '${m['slot'] ?? ''}',
               label: '${m['label'] ?? ''}',
               icon: m['icon']?.toString(),
+              shortcut: m['shortcut']?.toString(),
               when: m['when']?.toString(),
               order: int.tryParse('${m['order'] ?? 100}') ?? 100,
               action: m['action'] is Map
@@ -449,6 +455,7 @@ class ContributionBundle {
       providers: providers,
       themes: themes,
       mcpTools: mcpTools,
+      declaredAppSlots: scanDeclaredAppSlots(pkg),
       replacedAppIds: pkg.replaces.keys.toSet(),
       hasUiPages: pkg.pages.isNotEmpty,
     );

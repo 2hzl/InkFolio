@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../util/app_log_sink.dart';
+import 'png_hls_payload_extractor.dart';
 import 'png_hls_stream_proxy.dart';
 
 /// PNG 伪装 HLS 解包器（核心解析、188 字节 TS 对齐与全量落盘兜底）。
@@ -17,6 +18,7 @@ class PngHlsUnwrapper {
   PngHlsUnwrapper._();
 
   static const int _maxSegments = 800;
+  static const int _maxStreamSegments = 10000;
   static const int _maxBytes = 512 * 1024 * 1024;
   static const Duration _perRequestTimeout = Duration(seconds: 25);
 
@@ -24,7 +26,6 @@ class PngHlsUnwrapper {
   static const int segmentConcurrency = 8;
 
   static final Map<String, String> _cache = <String, String>{};
-  static final Uint8List _pngSignature = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
   static bool _sinkReadyLogged = false;
 
   static void _log(String message) => AppLogSink.fire('[PngHls]', message);
@@ -110,7 +111,9 @@ class PngHlsUnwrapper {
 
     final segments = _parseSegmentUrls(playlistText, baseUrl: baseUrl);
     if (segments.isEmpty) return null;
-    final limited = segments.length > _maxSegments ? segments.sublist(0, _maxSegments) : segments;
+    final limited = segments.length > _maxStreamSegments
+        ? segments.sublist(0, _maxStreamSegments)
+        : segments;
     final token = _cacheKey('stream:$rawSource');
     final playlistUrl = await PngHlsStreamProxy.registerSession(
       token: token,
@@ -207,44 +210,17 @@ class PngHlsUnwrapper {
     return path.endsWith('.png') || path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.webp');
   }
 
-  /// 从 PNG 容器取出真实载荷（roUd 块 / 以 #EXTM3U、0x47 开头的块）。
-  static Uint8List? extractPayload(Uint8List bytes) {
-    if (bytes.length < 16) return null;
-    for (var i = 0; i < _pngSignature.length; i++) {
-      if (bytes[i] != _pngSignature[i]) return null;
-    }
-    var offset = _pngSignature.length;
-    while (offset + 8 <= bytes.length) {
-      final length = (bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3];
-      if (length < 0) return null;
-      final typeStart = offset + 4;
-      final dataStart = offset + 8;
-      final dataEnd = dataStart + length;
-      if (dataStart > bytes.length) return null;
-      final safeEnd = dataEnd > bytes.length ? bytes.length : dataEnd;
-      final type = String.fromCharCodes(bytes.sublist(typeStart, typeStart + 4));
-      final chunk = Uint8List.sublistView(bytes, dataStart, safeEnd);
-      if ((type == 'roUd' || type == 'roud' || type == 'ROUD') && chunk.isNotEmpty) return chunk;
-      if (chunk.length > 3) {
-        if (chunk[0] == 0x23 && chunk[1] == 0x45 && chunk[2] == 0x58 && chunk[3] == 0x54) return chunk;
-        if (chunk[0] == 0x47) return chunk;
-      }
-      offset = dataEnd + 4;
-      if (length == 0) break;
-    }
-    return null;
-  }
+  /// 在任意伪装头字节中定位连续 2~3 个 188B 步长的 MPEG-TS 同步字 `0x47`
+  static int findMpegTsSyncOffset(Uint8List bytes, {int maxScanBytes = 65536}) =>
+      PngHlsPayloadExtractor.findMpegTsSyncOffset(bytes, maxScanBytes: maxScanBytes);
 
-  /// 将 roUd 载荷对齐成合法 188 字节 TS 包边界。
-  static Uint8List normalizeTsPayload(Uint8List payload) {
-    if (payload.isEmpty || payload[0] == 0x23) return payload;
-    for (var i = 0; i < 4 && i < payload.length; i++) {
-      if (payload[i] == 0x47 && (payload.length - i) % 188 == 0) {
-        return Uint8List.sublistView(payload, i);
-      }
-    }
-    return payload;
-  }
+  /// 从 PNG（`roUd`/块扫描）、JPEG、GIF、WebP 或任意前缀伪装容器中取出真实 HLS/TS 载荷。
+  static Uint8List? extractPayload(Uint8List bytes) =>
+      PngHlsPayloadExtractor.extractPayload(bytes);
+
+  /// 将伪装载荷对齐成合法 188 字节 TS 包边界（支持 0~4096 字节任意前缀跳过）。
+  static Uint8List normalizeTsPayload(Uint8List payload) =>
+      PngHlsPayloadExtractor.normalizeTsPayload(payload);
 
   static bool _looksLikePlaylist(Uint8List payload) {
     if (payload.length < 7) return false;

@@ -41,6 +41,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (startOffset != null && startOffset.inSeconds > 3 && !_stallWatchdog.isLiveStream && !_isResumePending) _setupResumeGuard(startOffset.inSeconds);
     final media = Media(target.url, httpHeaders: target.headers.isNotEmpty ? target.headers : null, start: startOffset);
     if (!await openMediaWhileCurrent(_player, media, isCurrent: () => !_isPageDisposed && _isCurrentEpisode(request))) return false;
+    unawaited(PlayerAdaptiveDecodeGovernor.instance.onMediaOpened(_player, isAutoMode: AppSettings.instance.tvHwdecMode == 'auto'));
     _mutateState(() => _resolvingSource = false); _syncAutoPipPolicy();
     if (_pendingRuleSubtitles.isNotEmpty) unawaited(_avTrackController.mountRuleSubtitles(_pendingRuleSubtitles));
     if (!_isCurrentEpisode(request)) return false;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../config/workspace_mode_preferences.dart';
 import '../database/app_database.dart';
 import '../market/user_rule_repo_bootstrap_service.dart';
 import '../sync/sync_manager.dart';
@@ -469,6 +470,7 @@ class CloudAuthService extends ChangeNotifier {
     _isOfflineGuestMode = true;
     _isSessionHydrated = true;
     _lastError = null;
+    await WorkspaceModePreferences.instance.setFreeAssemblyMode(false);
     notifyListeners();
     try {
       await AppDatabase.instance.putVar('cloud_offline_mode', '1');
@@ -490,6 +492,7 @@ class CloudAuthService extends ChangeNotifier {
     await CloudAuthVaultStore.instance.clearSessionEntries();
     await AppDatabase.instance.switchDatabaseForUser(null, openIfClosed: false);
     await SyncManager.instance.clearLocalWebDavConfig();
+    await WorkspaceModePreferences.instance.setFreeAssemblyMode(false);
     notifyListeners();
   }
 }

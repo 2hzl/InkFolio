@@ -14,6 +14,7 @@ import '../components/webview/embedded_webview_content_resolver.dart';
 import '../components/webview/embedded_webview_cookie_sync.dart';
 import '../components/webview/embedded_webview_sniff_hook.dart';
 import '../components/webview/webview_image_long_press_helper.dart';
+import 'dsl_web_debug_attach.dart';
 import 'dsl_web_embed_bridge_wiring.dart';
 import 'dsl_web_media_launcher.dart';
 import 'dsl_web_tab_pool_widget.dart';
@@ -72,6 +73,7 @@ class DslWebEmbedWidget extends StatefulWidget {
 
 class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWebEmbedHandle {
   final EmbeddedWebviewBridge _bridge = EmbeddedWebviewBridge();
+  final DslWebDebugAttach _debugAttach = DslWebDebugAttach();
   InAppWebViewController? _controller;
   String _activeUrl = '';
   String _lastRequestedPropUrl = '';
@@ -144,6 +146,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
   @override
   void dispose() {
     _disposed = true;
+    _debugAttach.detach();
     if (!_usesQuarkChrome && !_delegatesToPool) {
       _unregisterFrom(widget.registry, widget.node.id, widget.tabId);
       _controller = null;
@@ -354,32 +357,24 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
             onWebViewCreated: (ctrl) {
               if (_disposed || !mounted) return;
               _controller = ctrl;
+              _debugAttach.attach(ctrl, url: _activeUrl);
               if (!lightweight) {
                 DslWebEmbedBridgeWiring.registerAllHandlers(
-                  controller: ctrl,
-                  bridge: _bridge,
-                  contextProvider: () => context,
-                  isMounted: () => mounted && !_disposed,
-                  currentUrlProvider: () => _activeUrl,
-                  onMediaDetected: (u, mediaType, headers) =>
-                      _emit('onMediaDetected', {'url': u, 'mediaType': mediaType, 'headers': headers}),
-                  onOpenMedia: (u) => unawaited(openMedia(url: u)),
-                  onLoadNextUrl: (u) => loadUrl(u),
+                  controller: ctrl, bridge: _bridge, contextProvider: () => context,
+                  isMounted: () => mounted && !_disposed, currentUrlProvider: () => _activeUrl,
+                  onMediaDetected: (u, mt, hdr) => _emit('onMediaDetected', {'url': u, 'mediaType': mt, 'headers': hdr}),
+                  onOpenMedia: (u) => unawaited(openMedia(url: u)), onLoadNextUrl: (u) => loadUrl(u),
                 );
               }
             },
             onLoadStart: (ctrl, uri) {
               if (_disposed || !mounted) return;
               final next = uri?.toString() ?? '';
-              if (next.isNotEmpty) {
-                _activeUrl = next;
-                _emit('onUrlChange', {'url': next});
-              }
+              if (next.isNotEmpty) { _activeUrl = next; _emit('onUrlChange', {'url': next}); }
               setState(() { _loading = true; _errorMsg = null; _progress = 10; });
               _emit('onProgress', {'progress': 10, 'loading': true});
-              if (!lightweight) {
-                unawaited(DslWebEmbedBridgeWiring.injectRuntimeScripts(controller: ctrl, currentUrl: _activeUrl, muted: _muted));
-              }
+              _debugAttach.onPageEvent(ctrl, url: _activeUrl, injectIfEnabled: true);
+              if (!lightweight) unawaited(DslWebEmbedBridgeWiring.injectRuntimeScripts(controller: ctrl, currentUrl: _activeUrl, muted: _muted));
               _syncNavState(ctrl);
             },
             onProgressChanged: (_, p) {
@@ -387,29 +382,25 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               setState(() { _progress = p; _loading = p < 100; });
               _emit('onProgress', {'progress': p, 'loading': p < 100});
             },
-            onTitleChanged: (_, title) {
+            onTitleChanged: (ctrl, title) {
               if (_disposed || !mounted) return;
               final t = title?.trim() ?? '';
-              if (t.isNotEmpty) _emit('onTitleChange', {'title': t});
+              if (t.isNotEmpty) { _emit('onTitleChange', {'title': t}); _debugAttach.onPageEvent(ctrl, title: t); }
             },
+            onConsoleMessage: (_, msg) => _debugAttach.onConsoleMessage(msg),
             onLoadStop: (ctrl, uri) {
               if (_disposed || !mounted) return;
               final next = uri?.toString() ?? '';
-              if (next.isNotEmpty) {
-                _activeUrl = next;
-                _emit('onUrlChange', {'url': next});
-              }
+              if (next.isNotEmpty) { _activeUrl = next; _emit('onUrlChange', {'url': next}); }
               setState(() { _loading = false; _progress = 100; });
               _emit('onProgress', {'progress': 100, 'loading': false});
+              _debugAttach.onPageEvent(ctrl, url: _activeUrl, injectIfEnabled: true);
               if (!lightweight) {
                 unawaited(DslWebEmbedBridgeWiring.injectRuntimeScripts(controller: ctrl, currentUrl: _activeUrl, muted: _muted));
                 unawaited(OidcWebviewBridge.instance.syncSessionCookie(hasActiveWebView: true));
                 unawaited(EmbeddedWebviewCookieSync.syncFromController(
-                  controller: ctrl,
-                  effectiveUa: cfg.resolveEffectiveUa(isDesktopUa: cfg.defaultDesktopUa),
-                  uri: uri,
-                  ruleTitle: 'dsl_browser',
-                  bridge: _bridge,
+                  controller: ctrl, effectiveUa: cfg.resolveEffectiveUa(isDesktopUa: cfg.defaultDesktopUa),
+                  uri: uri, ruleTitle: 'dsl_browser', bridge: _bridge,
                 ));
               }
               _syncNavState(ctrl);
@@ -464,6 +455,7 @@ class _DslWebEmbedWidgetState extends State<DslWebEmbedWidget> implements DslWeb
               return null;
             },
             onLoadResource: (_, resource) {
+              _debugAttach.onLoadResource(resource);
               DslWebEmbedBridgeWiring.checkAndReportUrlIfMedia(
                 resource.url.toString(),
                 (u, mt, hdr) => _emit('onMediaDetected', {'url': u, 'mediaType': mt, 'headers': hdr}),

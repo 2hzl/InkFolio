@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/models/col_type.dart';
 import '../database/app_database.dart';
+import '../network/http_client.dart';
 import 'deep_breakpoints.dart';
 
 /// 屏幕窗口尺寸级别 (对齐 Material 3 Breakpoints 规范)
@@ -98,6 +99,10 @@ class DeviceProfile {
       try {
         final raw = await _deviceChannel.invokeMapMethod<String, dynamic>('getDeviceCapabilities');
         if (raw != null) {
+          final sdkInt = raw['sdkInt'];
+          if (sdkInt is int) {
+            AppHttpClient.configureAndroidSdk(sdkInt);
+          }
           nativeCapabilities = NativeDeviceCapabilities.fromMap(raw);
         }
       } catch (_) {}

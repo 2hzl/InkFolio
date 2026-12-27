@@ -47,8 +47,16 @@ class HikerCurvedRulePicker extends StatefulWidget {
 class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
   late final FixedExtentScrollController _scroll;
   final FocusNode _ownedFocus = FocusNode(debugLabel: 'curved-rule-picker');
+  final Map<String, FocusNode> _cardFocusNodes = {};
   FocusNode get _focus => widget.focusNode ?? _ownedFocus;
   int _center = 0;
+
+  FocusNode _nodeFor(HikerRule rule, int index) {
+    final label = 'sidebar-rule-$index';
+    final node = _cardFocusNodes.putIfAbsent(rule.id, () => FocusNode(debugLabel: label));
+    if (node.debugLabel != label) node.debugLabel = label;
+    return node;
+  }
 
   Map<String, List<HikerRule>> get _groups {
     final groups = <String, List<HikerRule>>{};
@@ -69,6 +77,15 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
     super.initState();
     _center = _activeIndex();
     _scroll = FixedExtentScrollController(initialItem: _center);
+    if (widget.autofocus && widget.rules.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.rules.isEmpty) return;
+        final cur = FocusManager.instance.primaryFocus;
+        if (cur != null && cur is! FocusScopeNode) return;
+        final first = _nodeFor(widget.rules.first, 0);
+        if (first.context != null && first.canRequestFocus) first.requestFocus();
+      });
+    }
   }
 
   @override
@@ -91,6 +108,10 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
   @override
   void dispose() {
     _scroll.dispose();
+    for (final n in _cardFocusNodes.values) {
+      n.dispose();
+    }
+    _cardFocusNodes.clear();
     if (widget.focusNode == null) _ownedFocus.dispose();
     super.dispose();
   }
@@ -293,72 +314,36 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
   Widget _buildGrid(ThemeData theme, double availableWidth) {
     final groups = _groups;
     final cols = availableWidth >= 560 ? 3 : 2;
-    return Column(children: [
-      if (widget.showHeader) _header(theme, showPosition: false),
-      Expanded(
-        child: CustomScrollView(
-          slivers: [
-            for (final group in groups.entries) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                  child: Text(group.key, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: theme.hintColor.withOpacity(0.9))),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                sliver: SliverGrid(
-                  delegate: SliverChildBuilderDelegate((context, index) => _gridCard(context, group.value[index]), childCount: group.value.length),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cols,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                    mainAxisExtent: 64,
-                  ),
-                ),
-              ),
-            ],
-            const SliverToBoxAdapter(child: SizedBox(height: 14)),
-          ],
-        ),
-      ),
-    ]);
+    var offset = 0;
+    final slivers = <Widget>[];
+    for (final group in groups.entries) {
+      final base = offset;
+      offset += group.value.length;
+      slivers.add(SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: Text(group.key, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: theme.hintColor.withOpacity(0.9))))));
+      slivers.add(SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 10), sliver: SliverGrid(delegate: SliverChildBuilderDelegate((context, i) => _gridCard(context, group.value[i], base + i), childCount: group.value.length), gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: cols, crossAxisSpacing: 8, mainAxisSpacing: 8, mainAxisExtent: 64))));
+    }
+    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 14)));
+    return Column(children: [if (widget.showHeader) _header(theme, showPosition: false), Expanded(child: CustomScrollView(slivers: slivers))]);
   }
 
   Widget _buildCompactList(ThemeData theme) {
     final groups = _groups;
-    return Column(children: [
-      if (widget.showHeader) _header(theme, showPosition: false),
-      Expanded(
-        child: CustomScrollView(
-          slivers: [
-            for (final group in groups.entries) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
-                  child: Text(group.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: theme.hintColor)),
-                ),
-              ),
-              SliverList(delegate: SliverChildBuilderDelegate((context, index) => _compactCard(context, group.value[index]), childCount: group.value.length)),
-            ],
-            const SliverToBoxAdapter(child: SizedBox(height: 12)),
-          ],
-        ),
-      ),
-    ]);
+    var offset = 0;
+    final slivers = <Widget>[];
+    for (final group in groups.entries) {
+      final base = offset;
+      offset += group.value.length;
+      slivers.add(SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 2), child: Text(group.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: theme.hintColor)))));
+      slivers.add(SliverList(delegate: SliverChildBuilderDelegate((context, i) => _compactCard(context, group.value[i], base + i), childCount: group.value.length)));
+    }
+    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 12)));
+    return Column(children: [if (widget.showHeader) _header(theme, showPosition: false), Expanded(child: CustomScrollView(slivers: slivers))]);
   }
 
-  Widget _compactCard(BuildContext context, HikerRule rule) =>
-      _buildPickerCard(context, rule, isCompact: true);
+  Widget _compactCard(BuildContext context, HikerRule rule, int index) => _buildPickerCard(context, rule, isCompact: true, index: index);
+  Widget _gridCard(BuildContext context, HikerRule rule, int index) => _buildPickerCard(context, rule, isCompact: false, index: index);
 
-  Widget _gridCard(BuildContext context, HikerRule rule) =>
-      _buildPickerCard(context, rule, isCompact: false);
-
-  Widget _buildPickerCard(
-    BuildContext context,
-    HikerRule rule, {
-    required bool isCompact,
-  }) {
+  Widget _buildPickerCard(BuildContext context, HikerRule rule, {required bool isCompact, required int index}) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final running = rule.id == widget.currentRule?.id;
@@ -382,6 +367,8 @@ class _HikerCurvedRulePickerState extends State<HikerCurvedRulePicker> {
       child: Row(children: [
         Expanded(
           child: TvFocusable(
+            focusNode: _nodeFor(rule, index),
+            autoFocus: widget.autofocus && index == 0,
             onTap: () => _handleCardTap(rule),
             borderRadius: radius,
             scaleMultiplier: 1.015,

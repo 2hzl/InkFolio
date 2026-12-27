@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../../core/rules/hiker_js_formatter.dart';
 import '../../../core/workbench/code_language.dart';
@@ -92,8 +93,15 @@ class CodeEditorActions {
   static String formatCode(String source, CodeLanguage language) {
     final normalized = source.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     final lines = normalized.split('\n');
-    if (language == CodeLanguage.python) {
+    if (language == CodeLanguage.python || language == CodeLanguage.markdown) {
       return lines.map((l) => l.replaceFirst(RegExp(r'\s+$'), '')).join('\n');
+    }
+    if (language == CodeLanguage.json) {
+      try {
+        return const JsonEncoder.withIndent('  ').convert(jsonDecode(source));
+      } catch (_) {
+        return _formatBraceLines(lines);
+      }
     }
     if (language == CodeLanguage.html) {
       return _formatHtml(lines);

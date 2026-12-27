@@ -41,6 +41,7 @@ class WebBundleManifest {
     'host.toast',
     'role.invoke',
     'host.navigate',
+    'browser.debug',
   };
 
   final int schemaVersion;

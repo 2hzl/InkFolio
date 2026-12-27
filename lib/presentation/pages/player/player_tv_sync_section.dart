@@ -4,6 +4,8 @@ import 'package:media_kit/media_kit.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../core/player/player_config.dart';
+import '../../../core/player/player_tv_sync_helper.dart';
+import '../../components/player/player_live_stats_banner.dart';
 
 /// 播放器设置底板内嵌的「音画同步微调与 TV 解码模式」面板（适配遥控器分步按键调节）
 class PlayerTvSyncSection extends StatefulWidget {
@@ -78,32 +80,20 @@ class _PlayerTvSyncSectionState extends State<PlayerTvSyncSection> {
           ],
         ),
         const SizedBox(height: 12),
-        const Text('解码模式 (无画面/音画异常可切换)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        PlayerLiveStatsBanner(player: widget.player),
+        const SizedBox(height: 12),
+        const Text('解码模式 (卡顿/掉帧/无画面可切换)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 6,
           children: [
-            ChoiceChip(
-              label: const Text('稳态硬解(推荐)', style: TextStyle(fontSize: 12)),
-              selected: _hwdecMode == 'auto' || _hwdecMode == 'mediacodec-copy',
-              onSelected: (_) => _selectHwdec('auto', '稳态硬解'),
-            ),
-            ChoiceChip(
-              label: const Text('兼容硬解', style: TextStyle(fontSize: 12)),
-              selected: _hwdecMode == 'auto-copy',
-              onSelected: (_) => _selectHwdec('auto-copy', '兼容硬解'),
-            ),
-            ChoiceChip(
-              label: const Text('直通硬解', style: TextStyle(fontSize: 12)),
-              selected: _hwdecMode == 'mediacodec',
-              onSelected: (_) => _selectHwdec('mediacodec', '直通硬解'),
-            ),
-            ChoiceChip(
-              label: const Text('兼容软解', style: TextStyle(fontSize: 12)),
-              selected: _hwdecMode == 'no',
-              onSelected: (_) => _selectHwdec('no', '兼容软解'),
-            ),
+            for (final opt in PlayerTvSyncHelper.buildHwdecOptions(isTv: DeviceProfile.isTv(context)))
+              ChoiceChip(
+                label: Text(opt.label, style: const TextStyle(fontSize: 12)),
+                selected: _hwdecMode == opt.mode,
+                onSelected: (_) => _selectHwdec(opt.mode, opt.label),
+              ),
           ],
         ),
       ],

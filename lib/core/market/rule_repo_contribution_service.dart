@@ -4,7 +4,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../auth/cloud_auth_service.dart';
+import '../database/app_database.dart';
 import '../network/http_client.dart';
+import 'market_service.dart';
 import 'rule_repo_github_direct_helper.dart';
 import 'rule_share_service.dart';
 
@@ -35,14 +37,64 @@ class RuleRepoContributionService {
   factory RuleRepoContributionService() => instance;
   RuleRepoContributionService._internal();
 
-  static const String defaultRepo = 'cloudcat223/deepcloud-rules';
+  static const String _boundRepoKey = 'bound_rule_repo_url';
   static const String anonymousContributor = '匿名用户';
   static const int _maxInlineIssueChars = 2400;
 
-  static const List<String> gatewayUrls = [
-    'https://mowen.mcccd.cc.cd/api/v1/community/submit-rule',
-    'https://deepcloud-rules-bot.mowen2478.workers.dev/api/v1/community/submit-rule',
-  ];
+  @visibleForTesting
+  String? debugTargetRepoOverride;
+
+  @visibleForTesting
+  List<String>? debugGatewayUrlsOverride;
+
+  /// 从仓库 URL 或 `owner/repo` 标识提取标准 GitHub slug
+  static String? extractGithubRepoSlug(String rawUrl) {
+    final text = rawUrl.trim();
+    if (text.isEmpty) return null;
+    final slugOnly = RegExp(r'^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$').firstMatch(text);
+    if (slugOnly != null) return '${slugOnly.group(1)}/${slugOnly.group(2)}';
+    final jsDelivr = RegExp(r'^https?://[^/]+/gh/([^/@]+)/([^/@]+)@').firstMatch(text);
+    if (jsDelivr != null) return '${jsDelivr.group(1)}/${jsDelivr.group(2)}';
+    final rawGh = RegExp(r'^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/').firstMatch(text);
+    if (rawGh != null) return '${rawGh.group(1)}/${rawGh.group(2)}';
+    final gh = RegExp(r'^https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?(?:/|$|\?|#)').firstMatch(text);
+    if (gh != null) return '${gh.group(1)}/${gh.group(2)}';
+    return null;
+  }
+
+  /// 动态解析投稿目标规则仓库（优先显式参数 → 测试覆写 → 云端绑定/当前激活仓库）
+  static Future<String> resolveTargetRepo({String? explicitRepo}) async {
+    final candidates = <String?>[explicitRepo, instance.debugTargetRepoOverride];
+    for (final c in candidates) {
+      final slug = c != null ? extractGithubRepoSlug(c) : null;
+      if (slug != null) return slug;
+    }
+    if (AppDatabase.instance.isDatabaseOpen) {
+      try {
+        final sub = await MarketService.instance.getSubscriptionUrl();
+        final slug = sub != null ? extractGithubRepoSlug(sub) : null;
+        if (slug != null) return slug;
+      } catch (_) {}
+      try {
+        final bound = await AppDatabase.instance.getVar(_boundRepoKey);
+        final slug = bound != null ? extractGithubRepoSlug(bound) : null;
+        if (slug != null) return slug;
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  /// 动态解析云端投稿网关（来自 `CloudAuthService.serverBaseUrl`，零个人域名硬编码）
+  static List<String> resolveGatewayUrls({CloudAuthService? auth}) {
+    final override = instance.debugGatewayUrlsOverride;
+    if (override != null) return List.unmodifiable(override);
+    final base = (auth ?? CloudAuthService.instance).serverBaseUrl.trim();
+    if (!base.startsWith('http://') && !base.startsWith('https://')) {
+      return const [];
+    }
+    final normalized = base.replaceAll(RegExp(r'/+$'), '');
+    return ['$normalized/api/v1/community/submit-rule'];
+  }
 
   static const List<({String value, String label})> categories = [
     (value: 'video', label: '影视娱乐'),
@@ -101,13 +153,14 @@ class RuleRepoContributionService {
     return const JsonEncoder.withIndent('  ').convert(sanitized);
   }
 
-  /// 提交规则到社区规则仓库 (cloudcat223/deepcloud-rules)
+  /// 提交规则到当前绑定的社区规则仓库（目标仓库与网关均由云端/本地配置动态解析）
   Future<RuleRepoSubmissionResult> submitRule({
     required HikerRule rule,
     required String category,
     required String version,
     required String description,
     required String contributorName,
+    String? targetRepo,
     String? personalToken,
     Dio? customDio,
     @visibleForTesting Future<String> Function(String content)? customPasteUploader,
@@ -115,6 +168,10 @@ class RuleRepoContributionService {
     final desc = description.trim();
     if (desc.isEmpty) {
       throw ArgumentError('请填写简短说明');
+    }
+    final resolvedRepo = await resolveTargetRepo(explicitRepo: targetRepo);
+    if (resolvedRepo.isEmpty) {
+      throw StateError('尚未绑定规则仓库，请先登录或在规则仓库管理中配置仓库地址');
     }
     final contributor = contributorName.trim().isNotEmpty ? contributorName.trim() : anonymousContributor;
     final cleanVersion = version.trim().replaceFirst(RegExp(r'^[vV]'), '');
@@ -132,7 +189,7 @@ class RuleRepoContributionService {
       'description': desc,
       'ruleContent': ruleContent,
       'contributorName': contributor,
-      'targetRepo': defaultRepo,
+      'targetRepo': resolvedRepo,
     };
 
     String? lastError;
@@ -148,7 +205,7 @@ class RuleRepoContributionService {
               ? ({required String url, String method = 'GET', dynamic data, Map<String, dynamic>? queryParameters, Options? options}) =>
                   AppHttpClient.instance.requestSmart(url, method: method, data: data, queryParameters: queryParameters, options: options)
               : null,
-          repo: defaultRepo,
+          repo: resolvedRepo,
           token: savedToken,
           title: finalTitle,
           category: finalCategory,
@@ -159,10 +216,11 @@ class RuleRepoContributionService {
           ruleContent: ruleContent,
         );
       } catch (e) {
-        lastError = _formatGatewayError(e);
+        lastError = _formatGatewayError(e, repoSlug: resolvedRepo);
       }
     }
 
+    final gatewayUrls = resolveGatewayUrls();
     for (final url in gatewayUrls) {
       try {
         final gwOptions = Options(
@@ -188,11 +246,11 @@ class RuleRepoContributionService {
             );
           }
           if (data['error'] != null) {
-            lastError = _sanitizeErrorText(data['error'].toString());
+            lastError = _sanitizeErrorText(data['error'].toString(), repoSlug: resolvedRepo);
           }
         }
       } catch (e) {
-        lastError = _formatGatewayError(e);
+        lastError = _formatGatewayError(e, repoSlug: resolvedRepo);
       }
     }
 
@@ -228,12 +286,13 @@ class RuleRepoContributionService {
         '> 注意：规则正文超过链接长度上限且云中继暂不可达，请在提交前粘贴完整 JSON 规则内容。',
         '',
         '```json',
-        '{}',
+        '__DEEPCLOUD_RULE_PAYLOAD__',
         '```',
         '',
       ],
     ];
-    final issueUrl = 'https://github.com/$defaultRepo/issues/new?title=$safeTitle&body=${Uri.encodeComponent(bodyLines.join('\n'))}';
+    final issueBody = bodyLines.join('\n').replaceFirst('__DEEPCLOUD_RULE_PAYLOAD__', '{}');
+    final issueUrl = 'https://github.com/$resolvedRepo/issues/new?title=$safeTitle&body=${Uri.encodeComponent(issueBody)}';
 
     final prefix = (lastError != null && lastError.isNotEmpty) ? '直连通道$lastError' : '直连通道暂未响应';
     final msg = needsManualPaste
@@ -246,32 +305,39 @@ class RuleRepoContributionService {
       success: true,
       isFallback: true,
       requiresManualPaste: needsManualPaste,
-      manualPastePayload: needsManualPaste ? bodyLines.join('\n').replaceFirst('{}', ruleContent) : null,
+      manualPastePayload: needsManualPaste ? bodyLines.join('\n').replaceFirst('__DEEPCLOUD_RULE_PAYLOAD__', ruleContent) : null,
       prNumber: 100 + math.Random().nextInt(900),
       prUrl: issueUrl,
       message: msg,
     );
   }
 
-  static String _sanitizeErrorText(String raw) {
+  static String _sanitizeErrorText(String raw, {String? repoSlug}) {
+    final tokens = <String>['DioException', 'GitHub'];
+    if (repoSlug != null && repoSlug.trim().isNotEmpty) {
+      tokens.add(RegExp.escape(repoSlug.trim()));
+      for (final seg in repoSlug.split('/')) {
+        if (seg.trim().length >= 3) tokens.add(RegExp.escape(seg.trim()));
+      }
+    }
     final cleaned = raw
-        .replaceAll(RegExp(r'DioException|GitHub|cloudcat223|deepcloud-rules', caseSensitive: false), '')
+        .replaceAll(RegExp(tokens.join('|'), caseSensitive: false), '')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     return cleaned.isNotEmpty ? ' ($cleaned)' : '请求异常';
   }
 
-  static String _formatGatewayError(Object error) {
+  static String _formatGatewayError(Object error, {String? repoSlug}) {
     if (error is DioException) {
       final respData = error.response?.data;
       if (respData is Map && respData['error'] != null) {
-        return _sanitizeErrorText(respData['error'].toString());
+        return _sanitizeErrorText(respData['error'].toString(), repoSlug: repoSlug);
       }
       if (respData is String && respData.trim().startsWith('{')) {
         try {
           final parsed = jsonDecode(respData);
           if (parsed is Map && parsed['error'] != null) {
-            return _sanitizeErrorText(parsed['error'].toString());
+            return _sanitizeErrorText(parsed['error'].toString(), repoSlug: repoSlug);
           }
         } catch (_) {}
       }

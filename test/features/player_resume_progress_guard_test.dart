@@ -303,7 +303,7 @@ void main() {
       expect(configSource, contains('configurePlayerAvSync'));
       expect(configSource, contains('applyPlaybackRateWithAvSync'));
       expect(configSource, contains("'video-sync', 'audio'"));
-      expect(configSource, contains("'decoder+vo'"));
+      expect(configSource, contains("const framedropMode = 'decoder+vo';"));
       expect(configSource, contains("'audio-pitch-correction', 'yes'"));
       expect(tvSyncSource, contains("'autosync': isTv ? '10' : '30'"));
 

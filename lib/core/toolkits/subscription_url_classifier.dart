@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 import '../engine/hiker_github_mirror_router.dart';
+import 'ext_source_catalog_router.dart';
 import 'toolkit_models.dart';
 import 'tvbox_config_decryptor.dart';
 import 'tvbox_live_parser.dart';
@@ -131,6 +132,14 @@ class SubscriptionUrlClassifier {
     if (text.isNotEmpty) {
       if (guessed == 'tvbox_js' || url.toLowerCase().contains('.js')) {
         final audioMeta = AudioScriptMetadata.parse(text);
+        final mfHit = ExtSourceCatalogRouter.tryClassifyMusicFree(
+          url: url,
+          text: text,
+          audioMeta: audioMeta,
+          defaultTitle: defaultTitle,
+          customName: customName,
+        );
+        if (mfHit != null) return mfHit;
         if (audioMeta.looksLikeAudioScript) {
           final title = customName.trim().isNotEmpty
               ? customName.trim()
@@ -174,6 +183,14 @@ class SubscriptionUrlClassifier {
         }
       }
 
+      final podcastHit = ExtSourceCatalogRouter.tryClassifyPodcastXml(
+        url: url,
+        text: text,
+        defaultTitle: defaultTitle,
+        customName: customName,
+      );
+      if (podcastHit != null) return podcastHit;
+
       if (isLiveOnly || guessed == 'live_playlist' || text.startsWith('#EXTM3U')) {
         final channels = TvBoxLiveParser.parseLivePlaylistText(text);
         if (channels.isNotEmpty || isLiveOnly || guessed == 'live_playlist') {
@@ -200,6 +217,14 @@ class SubscriptionUrlClassifier {
         final decrypted = TvBoxConfigDecryptor.decryptToJsonText(text, rawBytes: rawBytes);
         final cleaned = TvBoxLiveParser.stripJsonComments(decrypted.trim());
         final decoded = jsonDecode(cleaned);
+        final stremioHit = ExtSourceCatalogRouter.tryClassifyStremioManifest(
+          url: url,
+          decoded: decoded,
+          cleanedJson: cleaned,
+          defaultTitle: defaultTitle,
+          customName: customName,
+        );
+        if (stremioHit != null) return stremioHit;
         if (decoded is Map && decoded['urls'] is List) {
           final repos = TvBoxLiveParser.parseMultiRepoEntries(text, rawBytes: rawBytes);
           if (repos.isNotEmpty) {

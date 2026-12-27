@@ -257,23 +257,26 @@ void main() {
       });
 
       await tester.pumpWidget(const MaterialApp(home: FavoritesHistoryPage()));
-      for (int i = 0; i < 20 && find.text('最近小程序 (1)').evaluate().isEmpty; i++) {
+      for (int i = 0; i < 20 && find.text('测试影视').evaluate().isEmpty; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
       }
 
-      expect(find.text('最近小程序 (1)'), findsOneWidget);
-      expect(find.text('播放足迹 (0)'), findsOneWidget);
-      expect(find.text('我的收藏 (1)'), findsOneWidget);
+      expect(find.text('最近'), findsOneWidget);
+      expect(find.text('足迹'), findsOneWidget);
+      expect(find.text('收藏'), findsOneWidget);
+      expect(find.textContaining('最近小程序'), findsNothing);
       expect(find.text('测试影视'), findsOneWidget);
 
-      await tester.tap(find.text('播放足迹 (0)'));
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)));
-      await tester.pumpAndSettle();
+      await tester.tap(find.text('足迹'));
+      for (int i = 0; i < 20 && find.text('播放足迹加载失败').evaluate().isEmpty; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
       expect(find.text('播放足迹加载失败'), findsOneWidget);
       expect(find.text('暂无播放足迹'), findsNothing);
-      await tester.tap(find.text('我的收藏 (1)'));
+      await tester.tap(find.text('收藏'));
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pumpAndSettle();

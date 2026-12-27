@@ -1,17 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../domain/dsl/deep_page_models.dart';
-import '../../presentation/pages/market_page.dart';
-import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../dsl/dsl_role_dispatcher.dart';
 import '../kernel/contribution_models.dart';
 import '../kernel/contribution_registry.dart';
 import '../market/market_service.dart';
-import '../market/rule_import_service.dart';
 import 'dsl_app_capability_binding_store.dart';
-import 'local_resource_import_service.dart';
-import 'netdisk_provider_catalog.dart';
+import 'dsl_capability_repo_installer.dart';
+
+export 'dsl_capability_repo_installer.dart' show CapabilityInstallResult;
 
 /// 小程序声明所需外部插件 / 能力的依赖规格
 class CapabilityRequirement {
@@ -55,13 +52,14 @@ class ExportedCapabilityItem {
   });
 }
 
-/// 第二部分：依赖的单个外部 DSL 小程序/插件条目（按插件去重聚合）
+/// 第二部分：依赖的单个外部 DSL 小程序/插件条目（按插件去重聚合，并携带子角色启停态）
 class DependencyPluginItem {
   final CapabilityRequirement requirement;
   final String resolvedAppId;
   final String displayTitle;
   final String packageVersion;
   final List<String> rolesProvided;
+  final Set<String> activeRolesForHost;
   final bool installed;
   final bool packageEnabled;
   final bool enabledForHost;
@@ -73,13 +71,21 @@ class DependencyPluginItem {
     required this.displayTitle,
     required this.packageVersion,
     required this.rolesProvided,
+    this.activeRolesForHost = const {},
     required this.installed,
     required this.packageEnabled,
     required this.enabledForHost,
     required this.providers,
   });
 
-  bool get isActiveForHost => installed && packageEnabled && enabledForHost;
+  bool get isActiveForHost =>
+      installed &&
+      packageEnabled &&
+      enabledForHost &&
+      (rolesProvided.isEmpty || activeRolesForHost.isNotEmpty);
+
+  bool get isPartiallyActiveForHost =>
+      isActiveForHost && activeRolesForHost.length < rolesProvided.length;
 }
 
 class CapabilitySnapshot {
@@ -96,19 +102,7 @@ class CapabilitySnapshot {
   int get readyDependencyCount => dependencies.where((d) => d.isActiveForHost).length;
 }
 
-class CapabilityInstallResult {
-  final bool ok;
-  final String message;
-  final bool needsManualImport;
-
-  const CapabilityInstallResult({
-    required this.ok,
-    required this.message,
-    this.needsManualImport = false,
-  });
-}
-
-/// 按小程序隔离的依赖剖析、启停开关与纯白盒就地直装协调器
+/// 按小程序隔离的依赖剖析、子角色解耦启停与纯白盒就地直装门面
 class DslCapabilityInstallHelper {
   DslCapabilityInstallHelper._();
 
@@ -174,7 +168,6 @@ class DslCapabilityInstallHelper {
     final reg = ContributionRegistry.instance;
     final cleanHostId = hostAppId.trim();
 
-    // 第一部分：本小程序向外提供的能力
     final exports = <ExportedCapabilityItem>[];
     final hostBundle = reg.bundleFor(cleanHostId) ?? (hostPkg != null ? ContributionBundle.fromDeepApp(hostPkg) : null);
     if (hostBundle != null) {
@@ -193,11 +186,18 @@ class DslCapabilityInstallHelper {
       }
     }
 
-    // 第二部分：每个依赖插件一卡聚合（优先按 appId 匹配）
     final bundles = reg.registeredBundles
         .where((b) => b.providerId != 'builtin' && !b.providerId.startsWith('hiker:') && b.providerId != cleanHostId)
         .toList();
     final matchedBundleIds = <String>{};
+
+    Set<String> computeActiveRoles(ContributionBundle bundle, List<String> roles) {
+      if (!reg.isPackageEnabled(bundle.providerId)) return const <String>{};
+      return {
+        for (final r in roles)
+          if (!DslAppCapabilityBindingStore.isRoleDisabledSync(cleanHostId, bundle.providerId, r)) r,
+      };
+    }
 
     DependencyPluginItem buildFromBundle(CapabilityRequirement req, ContributionBundle bundle) {
       matchedBundleIds.add(bundle.providerId);
@@ -208,6 +208,7 @@ class DslCapabilityInstallHelper {
         displayTitle: req.title.isNotEmpty ? req.title : bundle.providerId,
         packageVersion: bundle.packageVersion,
         rolesProvided: roles,
+        activeRolesForHost: computeActiveRoles(bundle, roles),
         installed: true,
         packageEnabled: reg.isPackageEnabled(bundle.providerId),
         enabledForHost: !DslAppCapabilityBindingStore.isDisabledSync(cleanHostId, bundle.providerId),
@@ -216,36 +217,62 @@ class DslCapabilityInstallHelper {
     }
 
     final dependencies = <DependencyPluginItem>[];
+    final depIdxByAppId = <String, int>{};
     for (final req in requirements) {
       ContributionBundle? found;
       final candidates = <String>[req.appId, ...req.aliases].where((s) => s.isNotEmpty);
       for (final id in candidates) {
-        found = reg.bundleFor(id);
+        final direct = reg.bundleFor(id);
+        final repId = direct == null ? reg.findActiveReplacementId(id) : null;
+        found = direct ?? (repId != null ? reg.bundleFor(repId) : null);
         if (found != null) break;
       }
       if (found == null && req.appId.isEmpty && req.role.isNotEmpty) {
-        for (final b in reg.registeredBundles.where((b) => b.providerId != 'builtin' && b.providerId != cleanHostId)) {
-          if (b.providers.any((p) => p.role == req.role)) {
-            found = b;
-            break;
-          }
-        }
+        found = reg.registeredBundles
+            .where((b) => b.providerId != 'builtin' && b.providerId != cleanHostId && b.providers.any((p) => p.role == req.role))
+            .firstOrNull;
       }
-      if (found != null) {
+      if (found == null) {
+        dependencies.add(DependencyPluginItem(
+          requirement: req,
+          resolvedAppId: req.appId,
+          displayTitle: req.title,
+          packageVersion: '',
+          rolesProvided: req.role.isNotEmpty ? [req.role] : const [],
+          installed: false,
+          packageEnabled: false,
+          enabledForHost: false,
+          providers: const [],
+        ));
+        continue;
+      }
+      final prevIdx = depIdxByAppId[found.providerId];
+      if (prevIdx == null) {
+        depIdxByAppId[found.providerId] = dependencies.length;
         dependencies.add(buildFromBundle(req, found));
       } else {
-        dependencies.add(
-          DependencyPluginItem(
-            requirement: req,
-            resolvedAppId: req.appId,
-            displayTitle: req.title,
-            packageVersion: '',
-            rolesProvided: req.role.isNotEmpty ? [req.role] : const [],
-            installed: false,
-            packageEnabled: false,
-            enabledForHost: false,
-            providers: const [],
+        final prev = dependencies[prevIdx];
+        final mergedRoles = {
+          ...prev.rolesProvided,
+          if (req.role.isNotEmpty) req.role,
+          ...found.providers.map((p) => p.role),
+        }.where((r) => r.isNotEmpty).toList()
+          ..sort();
+        dependencies[prevIdx] = DependencyPluginItem(
+          requirement: CapabilityRequirement(
+            appId: found.providerId,
+            role: mergedRoles.firstOrNull ?? prev.requirement.role,
+            title: found.providerId,
           ),
+          resolvedAppId: found.providerId,
+          displayTitle: prev.displayTitle == req.title ? prev.displayTitle : found.providerId,
+          packageVersion: prev.packageVersion,
+          rolesProvided: mergedRoles,
+          activeRolesForHost: computeActiveRoles(found, mergedRoles),
+          installed: prev.installed,
+          packageEnabled: prev.packageEnabled,
+          enabledForHost: prev.enabledForHost,
+          providers: prev.providers,
         );
       }
     }
@@ -255,12 +282,7 @@ class DslCapabilityInstallHelper {
       for (final b in bundles) {
         if (matchedBundleIds.contains(b.providerId)) continue;
         final role = b.providers.isNotEmpty ? b.providers.first.role : '';
-        others.add(
-          buildFromBundle(
-            CapabilityRequirement(appId: b.providerId, role: role, title: b.providerId),
-            b,
-          ),
-        );
+        others.add(buildFromBundle(CapabilityRequirement(appId: b.providerId, role: role, title: b.providerId), b));
       }
     }
 
@@ -277,214 +299,60 @@ class DslCapabilityInstallHelper {
     await DslAppCapabilityBindingStore.setDependencyEnabled(hostAppId, depAppId, enabled);
   }
 
-  static Future<void> refreshContributions() => DslAppRepository.syncContributions();
-
-  /// 纯白盒就地一键安装：本地已有启用 -> 已配仓库匹配安装 -> 外部小程序清单声明的 installUrl 直装
-  static Future<CapabilityInstallResult> installDependencyInPlace(
-    CapabilityRequirement req, {
-    String hostAppId = '',
+  static Future<void> toggleDependencyRoleForHost(
+    String hostAppId,
+    String depAppId,
+    String role,
+    bool enabled, {
+    List<String> allRoles = const [],
   }) async {
-    await DslAppRepository.syncContributions();
-    final targetId = req.appId.trim();
-    if (targetId.isNotEmpty && ContributionRegistry.instance.bundleFor(targetId) != null) {
-      await toggleDependencyForHost(hostAppId, targetId, true);
-      return CapabilityInstallResult(ok: true, message: '已启用本地组件「${req.title}」');
+    if (enabled && !ContributionRegistry.instance.isPackageEnabled(depAppId)) {
+      await ContributionRegistry.instance.setPackageEnabled(depAppId, true);
     }
-
-    // 1) 从用户已配置/保存的外部规则仓库匹配并直接安装
-    final subUrls = <String>{};
-    final activeSub = await MarketService.instance.getSubscriptionUrl();
-    if (activeSub != null && activeSub.trim().isNotEmpty) subUrls.add(activeSub.trim());
-    try {
-      for (final s in await AppDatabase.instance.getRuleSources()) {
-        if (s.url.trim().isNotEmpty) subUrls.add(s.url.trim());
-      }
-    } catch (_) {}
-
-    for (final repoUrl in subUrls) {
-      try {
-        var items = await MarketService.instance.fetchMarketRules(subscriptionUrl: repoUrl);
-        var matched = findMatchingMarketItem(items, req);
-        if (matched == null) {
-          items = await MarketService.instance.fetchMarketRules(subscriptionUrl: repoUrl, forceRefresh: true);
-          matched = findMatchingMarketItem(items, req);
-        }
-        if (matched != null) {
-          final rule = await MarketService.instance.installOrUpdateRule(matched);
-          await DslAppRepository.syncContributions();
-          if (hostAppId.isNotEmpty && targetId.isNotEmpty) {
-            await toggleDependencyForHost(hostAppId, targetId, true);
-          }
-          return CapabilityInstallResult(ok: true, message: '已直接安装「${rule.title}」并启用');
-        }
-      } catch (_) {}
-    }
-
-    // 2) 若外部小程序自身规则声明了 installUrl（客户端零硬编码），直接下载安装
-    if (req.installUrl.startsWith('http://') || req.installUrl.startsWith('https://')) {
-      final synthetic = MarketRuleItem(
-        id: targetId.isNotEmpty ? 'tool:$targetId' : 'ext:${req.role}',
-        title: req.title,
-        author: 'DeepCloud Community',
-        version: '1',
-        category: '工具',
-        rawCategory: 'tool',
-        description: req.description,
-        icon: '',
-        ruleUrl: req.installUrl,
-      );
-      final rule = await MarketService.instance.installOrUpdateRule(synthetic);
-      await DslAppRepository.syncContributions();
-      if (hostAppId.isNotEmpty && targetId.isNotEmpty) {
-        await toggleDependencyForHost(hostAppId, targetId, true);
-      }
-      return CapabilityInstallResult(ok: true, message: '已直接安装「${rule.title}」并启用');
-    }
-
-    return CapabilityInstallResult(
-      ok: false,
-      message: '未检索到在线安装源，请选择直链 / 口令 / 本地文件导入「${req.title}」',
-      needsManualImport: true,
+    await DslAppCapabilityBindingStore.setRoleEnabled(
+      hostAppId,
+      depAppId,
+      role,
+      enabled,
+      allRoles: allRoles,
     );
   }
 
-  static String _normProto(String raw) {
-    final clean = raw.trim().toLowerCase();
-    for (final meta in kNetdiskProviderCatalog.values) {
-      if (meta.provider == clean || meta.aliases.any((a) => a.trim().toLowerCase() == clean)) {
-        return meta.provider;
-      }
-    }
-    return clean;
-  }
+  static Future<void> refreshContributions() => DslAppRepository.syncContributions();
 
-  static MarketRuleItem? findMatchingMarketItem(List<MarketRuleItem> items, CapabilityRequirement req) {
-    final ids = [req.appId, ...req.aliases].map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toList();
-    for (final sug in ids) {
-      for (final item in items) {
-        final id = item.id.trim().toLowerCase();
-        if (id == sug || id == 'tool:$sug' || id.endsWith(':$sug')) return item;
-      }
-    }
-    final targetRole = req.role.trim().toLowerCase();
-    final targetProto = _normProto(req.protocol);
-    if (targetProto.isNotEmpty) {
-      for (final item in items) {
-        final roleOk = targetRole.isEmpty || item.roles.any((r) => r.trim().toLowerCase() == targetRole);
-        final protoOk = item.protocols.any((p) => _normProto(p) == targetProto);
-        if (roleOk && protoOk) return item;
-      }
-    }
-    final kwTerms = req.keywords.map((e) => e.trim().toLowerCase()).where((e) => e.length >= 2).toList();
-    if (targetRole.isNotEmpty && kwTerms.isNotEmpty) {
-      for (final item in items) {
-        final hay = '${item.id} ${item.title} ${item.description} ${item.category} ${item.rawCategory}'.toLowerCase();
-        final roleHit = item.roles.any((r) => r.trim().toLowerCase() == targetRole) || hay.contains(targetRole);
-        final kwHit = kwTerms.any((t) => hay.contains(t));
-        if (roleHit && kwHit) return item;
-      }
-      return null;
-    }
-    final terms = <String>[
-      if (targetRole.isNotEmpty) targetRole,
-      ...kwTerms.where((e) => e.length >= 3),
-    ];
-    for (final item in items) {
-      final hay = '${item.id} ${item.title} ${item.description} ${item.category} ${item.rawCategory}'.toLowerCase();
-      if (terms.any((t) => t.length >= 3 && hay.contains(t))) return item;
-    }
-    return null;
-  }
+  static Future<CapabilityInstallResult> installDependencyInPlace(
+    CapabilityRequirement req, {
+    String hostAppId = '',
+    Future<Set<String>> Function()? repoUrlsLoader,
+    bool skipContributionSync = false,
+  }) =>
+      DslCapabilityRepoInstaller.installDependencyInPlace(
+        req,
+        hostAppId: hostAppId,
+        repoUrlsLoader: repoUrlsLoader,
+        skipContributionSync: skipContributionSync,
+      );
 
-  static Future<CapabilityInstallResult> importFromText(String rawText, {String hostAppId = ''}) async {
-    final trimmed = rawText.trim();
-    if (trimmed.isEmpty) return const CapabilityInstallResult(ok: false, message: '请输入规则链接、口令或 JSON');
-    final res = await RuleImportService.instance.parseAndImport(trimmed, useAutoGroupRecommendation: true);
-    await DslAppRepository.syncContributions();
-    if (res.success && hostAppId.isNotEmpty) {
-      for (final r in res.rules) {
-        if (r.isDeepApp) {
-          final slug = r.id.contains(':') ? r.id.split(':').last : r.id;
-          await DslAppCapabilityBindingStore.setDependencyEnabled(hostAppId, slug, true);
-        }
-      }
-    }
-    return CapabilityInstallResult(ok: res.success, message: res.message);
-  }
+  static MarketRuleItem? findMatchingMarketItem(List<MarketRuleItem> items, CapabilityRequirement req) =>
+      DslCapabilityRepoInstaller.findMatchingMarketItem(items, req);
 
-  static Future<CapabilityInstallResult?> importFromLocalFiles() async {
-    final summary = await LocalResourceImportService.pickAndImportFiles();
-    if (summary == null) return null;
-    await DslAppRepository.syncContributions();
-    return CapabilityInstallResult(ok: summary.totalCount > 0, message: summary.describe());
-  }
+  static Future<CapabilityInstallResult> importFromText(String rawText, {String hostAppId = ''}) =>
+      DslCapabilityRepoInstaller.importFromText(rawText, hostAppId: hostAppId);
 
-  static Future<void> openMarket(BuildContext context, {String? category}) async {
-    if (!context.mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => MarketPage(initialCategory: category)));
-    await DslAppRepository.syncContributions();
-  }
+  static Future<CapabilityInstallResult?> importFromLocalFiles() =>
+      DslCapabilityRepoInstaller.importFromLocalFiles();
+
+  static Future<void> openMarket(BuildContext context, {String? category}) =>
+      DslCapabilityRepoInstaller.openMarket(context, category: category);
 
   static Future<CapabilityInstallResult?> showQuickImportDialog(
     BuildContext context, {
     CapabilityRequirement? targetRequirement,
     String hostAppId = '',
-  }) async {
-    final ctrl = TextEditingController();
-    final action = await showDialog<({String mode, String text})>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          targetRequirement == null ? '快速导入能力组件' : '导入「${targetRequirement.title}」',
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-        ),
-        content: SizedBox(
-          width: 460,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '支持粘贴 rule.json 直链、rules-index.json 规则仓库、dcapp1: 分享口令或 JSON；也可选择本地文件或前往规则仓库。',
-                style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).hintColor),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctrl,
-                maxLines: 3,
-                minLines: 2,
-                decoration: InputDecoration(
-                  labelText: '组件直链 / dcapp1: 口令 / JSON',
-                  hintText: 'https://.../rule.json 或 dcapp1:...',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                  suffixIcon: IconButton(
-                    tooltip: '粘贴剪贴板',
-                    icon: const Icon(Icons.content_paste_rounded, size: 18),
-                    onPressed: () async {
-                      final data = await Clipboard.getData(Clipboard.kTextPlain);
-                      if (data?.text != null) ctrl.text = data!.text!.trim();
-                    },
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop((mode: 'market', text: '')), child: const Text('规则仓库')),
-          TextButton(onPressed: () => Navigator.of(ctx).pop((mode: 'file', text: '')), child: const Text('本地文件')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop((mode: 'text', text: ctrl.text.trim())), child: const Text('立即导入')),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    if (action == null || !context.mounted) return null;
-    if (action.mode == 'market') {
-      await openMarket(context);
-      return null;
-    }
-    if (action.mode == 'file') return importFromLocalFiles();
-    return importFromText(action.text, hostAppId: hostAppId);
-  }
+  }) =>
+      DslCapabilityRepoInstaller.showQuickImportDialog(
+        context,
+        targetRequirement: targetRequirement,
+        hostAppId: hostAppId,
+      );
 }

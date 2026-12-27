@@ -6,6 +6,7 @@ import '../toolkits/dsl_app_capability_binding_store.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'dsl_isolate_executor.dart';
 import 'missing_capability_coordinator.dart';
+import 'role_call_trace_hub.dart';
 
 /// 基于微内核 ProviderRegistry 的跨应用角色分发与提供方查询桥接
 class DslRoleDispatcher {
@@ -130,11 +131,22 @@ class DslRoleDispatcher {
       roleResolver: roleResolver,
     );
 
+    final startSw = Stopwatch()..start();
     if (candidates.isEmpty) {
       if (step['silentIfMissing'] != true) {
         _lastMissingRole = role;
         MissingCapabilityCoordinator.instance.reportMissingRole(role, callerAppId: hostAppId);
       }
+      RoleCallTraceHub.instance.record(
+        callerAppId: hostAppId,
+        role: role,
+        pipeline: targetPipe,
+        providerId: '',
+        ok: false,
+        durationMs: startSw.elapsedMilliseconds,
+        usedFallback: hasFallback,
+        error: 'CALL_ROLE_NOT_FOUND',
+      );
       if (hasFallback) return step['fallback'];
       throw StateError('CALL_ROLE_NOT_FOUND: 未找到为角色 "$role"${protocol.isNotEmpty ? ' (protocol=$protocol)' : ''} 导出 "$targetPipe" 的已启用工具包');
     }
@@ -152,7 +164,9 @@ class DslRoleDispatcher {
       return item;
     }
 
-    for (final cand in candidates) {
+    for (var i = 0; i < candidates.length; i++) {
+      final cand = candidates[i];
+      final candSw = Stopwatch()..start();
       try {
         final invokeParams = hostAppId.trim().isNotEmpty
             ? <String, dynamic>{...params, 'callerAppId': hostAppId.trim()}
@@ -171,6 +185,14 @@ class DslRoleDispatcher {
                 .data;
 
         if (mode == 'aggregate') {
+          RoleCallTraceHub.instance.record(
+            callerAppId: hostAppId,
+            role: role,
+            pipeline: targetPipe,
+            providerId: cand.providerId,
+            ok: true,
+            durationMs: candSw.elapsedMilliseconds,
+          );
           if (data is List) {
             aggregateResults.addAll(data.map((it) => stampProvenance(it, cand.pkg)));
           } else if (data != null) {
@@ -181,16 +203,55 @@ class DslRoleDispatcher {
 
         final isEmptyObj = data is Map && data.isEmpty;
         if (mode == 'primary' || (data != null && data != '' && !isEmptyObj && (step['allowEmpty'] == true || data is! List || data.isNotEmpty))) {
+          RoleCallTraceHub.instance.record(
+            callerAppId: hostAppId,
+            role: role,
+            pipeline: targetPipe,
+            providerId: cand.providerId,
+            ok: true,
+            durationMs: candSw.elapsedMilliseconds,
+            usedFallback: i > 0,
+          );
           return data;
         }
+        RoleCallTraceHub.instance.record(
+          callerAppId: hostAppId,
+          role: role,
+          pipeline: targetPipe,
+          providerId: cand.providerId,
+          ok: false,
+          durationMs: candSw.elapsedMilliseconds,
+          error: 'EMPTY_RESULT',
+        );
       } catch (err) {
         lastError = err;
+        RoleCallTraceHub.instance.record(
+          callerAppId: hostAppId,
+          role: role,
+          pipeline: targetPipe,
+          providerId: cand.providerId,
+          ok: false,
+          durationMs: candSw.elapsedMilliseconds,
+          error: err,
+        );
         if (mode == 'primary') break;
       }
     }
 
     if (mode == 'aggregate') return aggregateResults;
-    if (hasFallback) return step['fallback'];
+    if (hasFallback) {
+      RoleCallTraceHub.instance.record(
+        callerAppId: hostAppId,
+        role: role,
+        pipeline: targetPipe,
+        providerId: 'fallback',
+        ok: true,
+        durationMs: startSw.elapsedMilliseconds,
+        usedFallback: true,
+        error: lastError,
+      );
+      return step['fallback'];
+    }
     if (lastError != null) throw lastError;
     return null;
   }
@@ -237,9 +298,9 @@ class DslRoleDispatcher {
     if (roleResolver != null) {
       final list = await roleResolver(role, mode);
       for (final pkg in list) {
-        if (hostAppId.isNotEmpty && DslAppCapabilityBindingStore.isDisabledSync(hostAppId, pkg.id)) continue;
+        if (hostAppId.isNotEmpty && DslAppCapabilityBindingStore.isRoleDisabledSync(hostAppId, pkg.id, role)) continue;
         if (_exportsPipeline(pkg, targetPipe) && matchesProtocol(pkg, protocol)) {
-          out.add(_RoleCandidate(pkg: pkg));
+          out.add(_RoleCandidate(providerId: pkg.id, pkg: pkg));
         }
       }
       return out;
@@ -249,7 +310,7 @@ class DslRoleDispatcher {
     final seenProviders = <String>{};
     final resolver = appResolver ?? DslAppRepository.resolveAppById;
     for (final desc in descriptors) {
-      if (hostAppId.isNotEmpty && DslAppCapabilityBindingStore.isDisabledSync(hostAppId, desc.providerId)) {
+      if (hostAppId.isNotEmpty && DslAppCapabilityBindingStore.isRoleDisabledSync(hostAppId, desc.providerId, role)) {
         continue;
       }
       final allowProjectedPipe = desc.role == 'icon-provider' ||
@@ -258,14 +319,14 @@ class DslRoleDispatcher {
           desc.pipeline == targetPipe;
       if (protocol.isEmpty && desc.customInvoker != null && allowProjectedPipe) {
         if (seenProviders.add('${desc.providerId}::custom::${desc.pipeline}')) {
-          out.add(_RoleCandidate(customInvoker: desc.customInvoker));
+          out.add(_RoleCandidate(providerId: desc.providerId, customInvoker: desc.customInvoker));
         }
         continue;
       }
       if (!seenProviders.add(desc.providerId)) continue;
       final pkg = await resolver(desc.providerId);
       if (pkg != null && _exportsPipeline(pkg, targetPipe) && matchesProtocol(pkg, protocol)) {
-        out.add(_RoleCandidate(pkg: pkg));
+        out.add(_RoleCandidate(providerId: pkg.id, pkg: pkg));
       }
     }
     return out;
@@ -273,7 +334,8 @@ class DslRoleDispatcher {
 }
 
 class _RoleCandidate {
+  final String providerId;
   final DeepAppPackage? pkg;
   final Future<dynamic> Function(Map<String, dynamic> params)? customInvoker;
-  const _RoleCandidate({this.pkg, this.customInvoker});
+  const _RoleCandidate({this.providerId = '', this.pkg, this.customInvoker});
 }

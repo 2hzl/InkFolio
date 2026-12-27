@@ -123,13 +123,8 @@ Future<MarketRuleItem?> showPickMarketCapabilityDialog(
         if (loading && items == null && error == null) {
           MarketService.instance.fetchMarketRules().then((res) {
             if (!ctx.mounted) return;
-            final sorted = List<MarketRuleItem>.from(res)
-              ..sort((a, b) {
-                final aScore = (a.isCapabilityBase ? 0 : (a.roles.isNotEmpty ? 1 : 2));
-                final bScore = (b.isCapabilityBase ? 0 : (b.roles.isNotEmpty ? 1 : 2));
-                final diff = aScore.compareTo(bScore);
-                return diff != 0 ? diff : a.sortOrder.compareTo(b.sortOrder);
-              });
+            final sorted = res.where((it) => it.isCapabilityBase).toList()
+              ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
             setState(() {
               items = sorted;
               loading = false;
@@ -173,7 +168,7 @@ Future<MarketRuleItem?> showPickMarketCapabilityDialog(
                       : error != null
                           ? Center(child: Text('读取仓库失败：$error'))
                           : list.isEmpty
-                              ? const Center(child: Text('暂未获取到规则仓库内容，请先配置订阅源'))
+                              ? const Center(child: Text('规则仓库中暂无标记为「能力底座」的规则'))
                               : ListView.separated(
                                   itemCount: list.length,
                                   separatorBuilder: (_, __) => const Divider(height: 1),

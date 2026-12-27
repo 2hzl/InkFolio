@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
+import '../../../core/browser/browser_dsl_store.dart';
 import '../../../core/history/history_display_formatter.dart';
 import '../../../core/history/history_replay_service.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/compact_filter_dropdown.dart';
 import '../../components/tv_focusable_card.dart';
 import 'media_cover_thumbnail.dart';
+import 'web_history_card.dart';
 
-/// 播放足迹列表页签（支持按小程序分组筛选与断点续播）
+/// 播放足迹列表页签（支持按小程序分组筛选、断点续播与只读汇总网页浏览历史）
 class HistoryListTabView extends StatelessWidget {
+  static const String webFilterValue = '__web__';
+
   final List<Map<String, dynamic>> history;
   final List<String> historyRules;
   final Map<String, int> historyRuleCounts;
@@ -20,6 +24,9 @@ class HistoryListTabView extends StatelessWidget {
   final ValueChanged<String> onSelectHistoryRule;
   final ValueChanged<Map<String, dynamic>> onOpenHistoryItem;
   final ValueChanged<Map<String, dynamic>>? onRemoveHistoryItem;
+  final List<BrowserHistoryEntry> webHistory;
+  final ValueChanged<BrowserHistoryEntry>? onOpenWebHistory;
+  final ValueChanged<BrowserHistoryEntry>? onRemoveWebHistory;
 
   const HistoryListTabView({
     super.key,
@@ -35,6 +42,9 @@ class HistoryListTabView extends StatelessWidget {
     required this.onSelectHistoryRule,
     required this.onOpenHistoryItem,
     this.onRemoveHistoryItem,
+    this.webHistory = const [],
+    this.onOpenWebHistory,
+    this.onRemoveWebHistory,
   });
 
   static String formatTime(int seconds) {
@@ -47,7 +57,9 @@ class HistoryListTabView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (history.isEmpty) {
+    final isWebView = selectedHistoryRule == webFilterValue ||
+        (history.isEmpty && webHistory.isNotEmpty);
+    if (history.isEmpty && webHistory.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -84,9 +96,10 @@ class HistoryListTabView extends StatelessWidget {
       );
     }
 
+    final showFilterBar = historyRules.length > 2 || webHistory.isNotEmpty || selectedHistoryRule == webFilterValue;
     return Column(
       children: [
-        if (historyRules.length > 2)
+        if (showFilterBar)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -99,7 +112,7 @@ class HistoryListTabView extends StatelessWidget {
             ),
             child: CompactFilterDropdown<String>(
               buttonKey: const ValueKey('history_rule_dropdown'),
-              selectedValue: selectedHistoryRule,
+              selectedValue: isWebView ? webFilterValue : selectedHistoryRule,
               options: [
                 for (final r in historyRules)
                   (
@@ -111,10 +124,17 @@ class HistoryListTabView extends StatelessWidget {
                     icon:
                         r == '全部' ? Icons.apps_rounded : Icons.widgets_outlined,
                   ),
+                if (webHistory.isNotEmpty || selectedHistoryRule == webFilterValue)
+                  (
+                    value: webFilterValue,
+                    label: '网页浏览',
+                    count: webHistory.length,
+                    icon: Icons.public_rounded,
+                  ),
               ],
               prefix: '来源',
               icon: Icons.widgets_outlined,
-              tooltip: '按小程序筛选足迹',
+              tooltip: '按来源筛选足迹',
               onSelected: onSelectHistoryRule,
               onReset: selectedHistoryRule != '全部'
                   ? () => onSelectHistoryRule('全部')
@@ -122,7 +142,15 @@ class HistoryListTabView extends StatelessWidget {
             ),
           ),
         Expanded(
-          child: displayList.isEmpty
+          child: isWebView
+              ? WebHistorySectionHelper.buildList(
+                  entries: webHistory,
+                  onOpen: (e) => onOpenWebHistory != null
+                      ? onOpenWebHistory!(e)
+                      : WebHistoryCard.openEntry(context, e),
+                  onDelete: onRemoveWebHistory,
+                )
+              : displayList.isEmpty
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(32),

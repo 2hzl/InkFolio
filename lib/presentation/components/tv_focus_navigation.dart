@@ -38,10 +38,37 @@ class TvDirectionalTraversalPolicy extends FocusTraversalPolicy {
       ReadingOrderTraversalPolicy()
           .findFirstFocusInDirection(currentNode, direction);
 
+  /// 在给定作用域内按阅读顺序查找首个真实可聚焦、已布局的非作用域控件
+  static FocusNode? findFirstFocusable(FocusNode? scope) {
+    if (scope == null) return null;
+    final candidates = scope.traversalDescendants
+        .where((n) =>
+            n is! FocusScopeNode &&
+            n.canRequestFocus &&
+            !n.skipTraversal &&
+            isLaidOut(n))
+        .toList();
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) {
+      final dy = a.rect.top - b.rect.top;
+      if (dy.abs() > 10) return dy.compareTo(0);
+      return a.rect.left.compareTo(b.rect.left);
+    });
+    return candidates.first;
+  }
+
   @override
   bool inDirection(FocusNode currentNode, TraversalDirection direction,
       {TvDirectionalRegion? excludeRegion}) {
-    if (!isLaidOut(currentNode)) return false;
+    if (currentNode is FocusScopeNode || !isLaidOut(currentNode)) {
+      final first = findFirstFocusable(boundary ?? currentNode.nearestScope);
+      if (first != null) {
+        _history.target = first;
+        TvFocusReveal.request(first);
+        return true;
+      }
+      return false;
+    }
     final region = TvDirectionalRegion.of(currentNode);
     final nodes = (boundary?.descendants ??
             currentNode.nearestScope?.traversalDescendants ??
@@ -220,6 +247,17 @@ class _TvNavigationScopeState extends State<TvNavigationScope> {
         (View.of(editor.context).viewInsets.bottom > 0 ||
             editor.widget.controller.value.composing.isValid &&
                 !editor.widget.controller.value.composing.isCollapsed)) {
+      return KeyEventResult.ignored;
+    }
+    if (TvFocusReveal.direction(event.logicalKey) != null &&
+        (node == null || node is FocusScopeNode)) {
+      final first = TvDirectionalTraversalPolicy.findFirstFocusable(
+        widget.scopeNode ?? _boundary,
+      );
+      if (first != null) {
+        TvFocusReveal.request(first);
+        return KeyEventResult.handled;
+      }
       return KeyEventResult.ignored;
     }
     return node == null

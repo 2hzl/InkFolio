@@ -31,17 +31,22 @@ class UnifiedSourceIngestor {
         ? p.basenameWithoutExtension(filePathOrUrl.split('?').first)
         : '自定义音源';
     final title = meta.name.isNotEmpty ? meta.name : baseName;
+    final isMusicFree = !forceAudioScript && meta.isMusicFreePlugin;
     final entry = ToolkitResourceEntry(
-      id: _stableId('audiosrc', '${title}_${code.length}_${meta.version}'),
-      kind: 'audio_custom_script',
+      id: _stableId(isMusicFree ? 'musicfree' : 'audiosrc', '${title}_${code.length}_${meta.version}'),
+      kind: isMusicFree ? 'musicfree_plugin' : 'audio_custom_script',
       domain: UnifiedSourceDomain.audio,
       originType: UnifiedSourceDomain.originUserImported,
       title: title,
       baseUrl: filePathOrUrl.startsWith('http') ? filePathOrUrl : '',
-      group: meta.author.isNotEmpty ? '自定义音源 · ${meta.author}' : '音乐音源',
+      group: isMusicFree
+          ? 'MusicFree 插件'
+          : (meta.author.isNotEmpty ? '自定义音源 · ${meta.author}' : '音乐音源'),
       ext: meta.platforms.join(','),
       scriptCode: code,
-      roles: const ['audio-resolver'],
+      roles: isMusicFree
+          ? const ['audio-search', 'audio-resolver', 'audio-discover', 'lyrics-provider']
+          : const ['audio-resolver'],
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
     await DslResourceSourceStore.upsert(entry);

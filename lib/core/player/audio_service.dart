@@ -40,8 +40,8 @@ class AudioService extends ChangeNotifier {
   AudioTrack? _currentTrack;
   List<AudioTrack> _playlist = [];
   int _currentIndex = -1;
-  int _playRequest = 0;
-  int? _openedRequest;
+  int _playRequest = 0; int? _openedRequest; int _lastCompletedRequest = -1; int _lastCompletedAtMs = 0; int _lastPrevRestartAtMs = 0;
+  bool _trackCompleted = false; final List<int> _historyIndices = [];
   Completer<void>? _cancelResolution;
 
   bool _isPlaying = false;
@@ -64,10 +64,8 @@ class AudioService extends ChangeNotifier {
   AudiobookPrefs _bookPrefs = const AudiobookPrefs();
   bool _audiobookAscOrder = true;
   bool _isUserSeeking = false;
-  int _liveReconnectAttempt = 0;
-  bool _triedNoCleanAudioFallback = false;
-  String? _lastPlaybackError;
-  Timer? _liveReconnectTimer;
+  int _liveReconnectAttempt = 0; bool _triedNoCleanAudioFallback = false; bool _userPaused = false; bool _retriedExpiredRefresh = false; String? _lastPlaybackError;
+  Timer? _liveReconnectTimer; Map<String, String> _currentHeaders = const {};
   Timer? _breakpointDebounceTimer;
   DateTime _lastHistorySyncAt = DateTime.fromMillisecondsSinceEpoch(0);
   VoidCallback? _sleepSyncListener;
@@ -131,7 +129,7 @@ class AudioService extends ChangeNotifier {
       }));
 
       _subscriptions.add(_player!.stream.duration.listen((dur) {
-        _duration = dur;
+        _duration = AudioQueueOpsHelper.resolveEffectiveDuration(incoming: dur, current: _duration, trackDuration: _currentTrack?.duration);
         notifyListeners();
       }));
 
@@ -150,9 +148,11 @@ class AudioService extends ChangeNotifier {
     }
   }
 
-  /// 播放指定曲目 (支持单曲与批量替换列表)
-  Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist, Duration? initialPosition, bool resetErrorBreaker = true}) async {
+  /// 播放指定曲目 (支持单曲、批量替换列表与精确索引定位)
+  Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist, Duration? initialPosition, int? preferredIndex, bool resetErrorBreaker = true, bool recordHistoryIndex = true, bool resetExpiredRefresh = true}) async {
+    _breakpointDebounceTimer?.cancel();
     if (_currentTrack != null && _position.inSeconds > 3) unawaited(_flushPlaybackProgress(force: true));
+    final prevIndex = _currentIndex;
     init();
     ActiveMediaCoordinator.instance.claimAudioSlot();
     if (resetErrorBreaker) _errorBreaker.reset();
@@ -162,58 +162,46 @@ class AudioService extends ChangeNotifier {
     final cleanTrack = track.copyWith(title: cleanTitle, artist: cleanArtist);
 
     if (playlist != null && playlist.isNotEmpty) {
-      _playlist = playlist.map((t) {
-        return t.copyWith(
-          title: AudioMetadataCleaner.cleanTitle(t.title, fallbackTitle: t.artist),
-          artist: AudioMetadataCleaner.cleanArtist(t.artist, fallbackArtist: t.ruleTitle),
-        );
-      }).toList();
-      _currentIndex = _playlist.indexWhere((t) => t.id == cleanTrack.id);
-      if (_currentIndex == -1) {
-        _playlist.insert(0, cleanTrack);
-        _currentIndex = 0;
-      }
+      _historyIndices.clear();
+      _playlist = playlist.map((t) => t.copyWith(title: AudioMetadataCleaner.cleanTitle(t.title, fallbackTitle: t.artist), artist: AudioMetadataCleaner.cleanArtist(t.artist, fallbackArtist: t.ruleTitle))).toList();
+      _currentIndex = AudioQueueOpsHelper.resolvePlaylistIndex(_playlist, cleanTrack, preferredIndex: preferredIndex);
+      if (_currentIndex == -1) { _playlist.insert(0, cleanTrack); _currentIndex = 0; }
     } else {
-      if (!_playlist.any((t) => t.id == cleanTrack.id)) {
-        _playlist.add(cleanTrack);
-      }
-      _currentIndex = _playlist.indexWhere((t) => t.id == cleanTrack.id);
+      var idx = AudioQueueOpsHelper.resolvePlaylistIndex(_playlist, cleanTrack, preferredIndex: preferredIndex);
+      if (idx == -1) { _playlist.add(cleanTrack); idx = _playlist.length - 1; }
+      if (recordHistoryIndex && prevIndex >= 0 && prevIndex < _playlist.length && prevIndex != idx) { _historyIndices.add(prevIndex); if (_historyIndices.length > 50) _historyIndices.removeAt(0); }
+      _currentIndex = idx;
     }
 
     final request = ++_playRequest;
-    _cancelResolution?.complete();
-    _liveReconnectTimer?.cancel();
-    _liveReconnectAttempt = 0;
-    _triedNoCleanAudioFallback = false;
+    _cancelResolution?.complete(); _liveReconnectTimer?.cancel(); _liveReconnectAttempt = 0; _triedNoCleanAudioFallback = false; _userPaused = false;
+    if (resetExpiredRefresh) _retriedExpiredRefresh = false;
     final cancellation = _cancelResolution = Completer<void>();
-    _currentTrack = cleanTrack;
-    _position = Duration.zero;
-    _duration = Duration.zero;
-    _lyricOffsetMs = 0;
+    _currentTrack = cleanTrack; _openedRequest = null; _trackCompleted = false; _isPlaying = false; _isBuffering = true; _lastPrevRestartAtMs = 0;
+    if (resetErrorBreaker) _lastPlaybackError = null;
+    _position = Duration.zero; _duration = cleanTrack.duration ?? Duration.zero; _lyricOffsetMs = 0;
+    unawaited(_player?.pause().catchError((_) {}));
     await _syncModeAndBookPrefsOnOpen(cleanTrack);
     _updateLyrics(cleanTrack.lyric);
     notifyListeners();
 
     try {
-      final resolved = await AudioQueuePreloader.instance.resolvePreferCached(
-        track: cleanTrack, position: _currentIndex, cancelled: cancellation.future,
-      );
+      final resolved = await AudioQueuePreloader.instance.resolvePreferCached(track: cleanTrack, position: _currentIndex, cancelled: cancellation.future);
       if (request != _playRequest) return;
       if (resolved == null || resolved.url.isEmpty) {
         debugPrint('[AudioService] resolve 返回空: title="${cleanTrack.title}" url="${cleanTrack.url}" ruleTitle="${cleanTrack.ruleTitle}" detailUrl="${cleanTrack.detailUrl}"');
-        _lastPlaybackError = '未能解析「${cleanTrack.title}」的可用音频直链';
-        notifyListeners();
-        return;
+        _isBuffering = false; _isPlaying = false; _lastPlaybackError = '未能解析「${cleanTrack.title}」的可用音频直链'; notifyListeners(); return;
       }
       final prepared = await AudioStreamResilienceHelper.prepareAudioTarget(resolved.url, track: cleanTrack, headers: resolved.headers);
       if (request != _playRequest) return;
-      _currentTrack = cleanTrack.copyWith(url: prepared.url);
-      if (_currentIndex >= 0 && _currentIndex < _playlist.length) _playlist[_currentIndex] = _currentTrack!;
-      notifyListeners();
+      _currentTrack = cleanTrack.copyWith(url: prepared.url); _currentHeaders = prepared.headers;
+      notifyListeners(); // 保留 _playlist 原始可解析地址，防止列表循环回绕复用过期临时地址
       await AudioStreamResilienceHelper.applyAudioOnlyDriverProperties(_player, extractAudioOnly: cleanTrack.extractAudioOnly, isLive: cleanTrack.isLive);
       await _player!.open(Media(prepared.url, httpHeaders: prepared.headers.isNotEmpty ? prepared.headers : null)).timeout(const Duration(seconds: 12));
       if (request != _playRequest) return;
-      _openedRequest = request; if ((_playbackRate - 1.0).abs() >= 0.005 || AudioSoundEffectService.instance.config.hasAnyActive) unawaited(AudioSoundEffectService.instance.applyToPlayer(_player, force: true, basePlaybackRate: _playbackRate));
+      _openedRequest = request; _isBuffering = false; _lastPlaybackError = null; _isPlaying = _player!.state.playing;
+      _duration = AudioQueueOpsHelper.resolveEffectiveDuration(incoming: _player!.state.duration, current: _duration, trackDuration: cleanTrack.duration);
+      if ((_playbackRate - 1.0).abs() >= 0.005 || AudioSoundEffectService.instance.config.hasAnyActive) unawaited(AudioSoundEffectService.instance.applyToPlayer(_player, force: true, basePlaybackRate: _playbackRate));
 
       if (resolved.lyric != null && resolved.lyric!.trim().isNotEmpty) {
         unawaited(AudioLyricLoaderHelper.loadLyricSource(
@@ -245,7 +233,7 @@ class AudioService extends ChangeNotifier {
         );
       }
     } catch (e) {
-      if (request == _playRequest) debugPrint('[AudioService] 播放音轨失败: $e');
+      if (request == _playRequest) { debugPrint('[AudioService] 播放音轨失败: $e'); _isBuffering = false; _isPlaying = false; _lastPlaybackError = '「${cleanTrack.title}」加载失败'; notifyListeners(); }
     } finally {
       if (identical(_cancelResolution, cancellation)) _cancelResolution = null;
     }
@@ -269,32 +257,44 @@ class AudioService extends ChangeNotifier {
     if (idx == -1) return;
     final isCurrent = _currentTrack?.id == trackId;
     _playlist.removeAt(idx);
+    final adjustedHistory = _historyIndices.where((i) => i != idx).map((i) => i > idx ? i - 1 : i).toList();
+    _historyIndices..clear()..addAll(adjustedHistory);
     if (_playlist.isEmpty) { stop(); return; }
-      if (idx < _currentIndex) { _currentIndex--; } else if (isCurrent) { playTrack(_playlist[idx >= _playlist.length ? 0 : idx]); }
+    if (idx < _currentIndex) { _currentIndex--; } else if (isCurrent) { final nextIdx = idx >= _playlist.length ? 0 : idx; playTrack(_playlist[nextIdx], preferredIndex: nextIdx, recordHistoryIndex: false); }
     notifyListeners();
   }
   void clearQueue() { _playlist.clear(); stop(); }
   void reorderQueue(int oldIndex, int newIndex) {
     final nextIdx = AudioQueueOpsHelper.reorder(_playlist, _currentTrack, _currentIndex, oldIndex, newIndex);
-    if (nextIdx != _currentIndex || oldIndex != newIndex) { _currentIndex = nextIdx; notifyListeners(); }
+    if (nextIdx != _currentIndex || oldIndex != newIndex) { _currentIndex = nextIdx; _historyIndices.clear(); notifyListeners(); }
   }
-  Future<void> resume() async { ActiveMediaCoordinator.instance.claimAudioSlot(); await _player?.play().timeout(const Duration(seconds: 3), onTimeout: () {}); }
-  Future<void> pause() async { unawaited(_flushPlaybackProgress(force: true)); await _player?.pause().timeout(const Duration(seconds: 3), onTimeout: () {}); }
+  Future<void> resume() async {
+    _userPaused = false;
+    ActiveMediaCoordinator.instance.claimAudioSlot();
+    final needsReload = _currentTrack != null && (_openedRequest != _playRequest || _lastPlaybackError != null || (_trackCompleted && _duration <= Duration.zero));
+    if (needsReload || (_currentTrack == null && _playlist.isNotEmpty)) {
+      final idx = (_currentIndex >= 0 && _currentIndex < _playlist.length) ? _currentIndex : 0;
+      await playTrack(_playlist[idx], preferredIndex: idx, recordHistoryIndex: false); return;
+    }
+    if (_trackCompleted && _duration > Duration.zero) await seek(Duration.zero);
+    _trackCompleted = false; await _player?.play().timeout(const Duration(seconds: 3), onTimeout: () {});
+  }
+  Future<void> pause() async { _userPaused = true; _liveReconnectTimer?.cancel(); _breakpointDebounceTimer?.cancel(); unawaited(_flushPlaybackProgress(force: true)); await _player?.pause().timeout(const Duration(seconds: 3), onTimeout: () {}); }
   Future<void> stop() async {
+    _userPaused = true; _breakpointDebounceTimer?.cancel(); _liveReconnectTimer?.cancel();
     unawaited(_flushPlaybackProgress(force: true));
     ++_playRequest; _cancelResolution?.complete(); _cancelResolution = null;
+    _openedRequest = null; _trackCompleted = false; _isPlaying = false; _isBuffering = false; _lastPlaybackError = null;
+    _position = Duration.zero; _duration = Duration.zero; _historyIndices.clear();
     _currentTrack = null; _currentIndex = -1; _parsedLyrics = []; _currentLyricLine = ''; _nextLyricLine = '';
     notifyListeners(); await _player?.stop().timeout(const Duration(seconds: 4), onTimeout: () {});
   }
   Future<void> togglePlayPause() async => _isPlaying ? await pause() : await resume();
   Future<void> seek(Duration target) async {
     if (_currentTrack?.isLive ?? false) return;
-    _isUserSeeking = true;
-    try {
-      if (_player != null) await _player!.seek(target).timeout(const Duration(seconds: 5), onTimeout: () {});
-    } finally {
-      _isUserSeeking = false;
-    }
+    final clamped = AudioQueueOpsHelper.clampSeekTarget(target, _duration);
+    _isUserSeeking = true; _position = clamped; _trackCompleted = false; notifyListeners();
+    try { if (_player != null) await _player!.seek(clamped).timeout(const Duration(seconds: 5), onTimeout: () {}); } finally { _isUserSeeking = false; }
   }
 
   /// 听书/播客精确步进跳转（支持 `-15s` 回听与 `+30s` 快进，自动夹紧边界）
@@ -306,27 +306,35 @@ class AudioService extends ChangeNotifier {
   /// 手动切换下一首
   Future<void> next({bool resetErrorBreaker = true}) async {
     if (_playlist.isEmpty) return;
-    if (_playlist.length == 1) { await seek(Duration.zero); await resume(); return; }
+    if (_playlist.length == 1) {
+      if (_duration <= Duration.zero || _lastPlaybackError != null) { await playTrack(_playlist.first, preferredIndex: 0, resetErrorBreaker: resetErrorBreaker, recordHistoryIndex: false); return; }
+      await seek(Duration.zero); await resume(); return;
+    }
     final idx = AudioQueueOpsHelper.pickAdjacentIndex(_playlist.length, _currentIndex, _loopMode, forward: true);
-    await playTrack(_playlist[idx], resetErrorBreaker: resetErrorBreaker);
+    await playTrack(_playlist[idx], preferredIndex: idx, resetErrorBreaker: resetErrorBreaker);
   }
 
-  /// 手动切换上一首
+  /// 手动切换上一首（支持连按直切上一首、随机模式回溯播放历史及错误/EOF 自动逃逸）
   Future<void> previous() async {
     if (_playlist.isEmpty) return;
-    if (_position.inSeconds > 3 || _playlist.length == 1) { await seek(Duration.zero); return; }
-    final idx = AudioQueueOpsHelper.pickAdjacentIndex(_playlist.length, _currentIndex, _loopMode, forward: false);
-    await playTrack(_playlist[idx]);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final shouldRestart = AudioQueueOpsHelper.shouldRestartCurrentOnPrevious(
+      position: _position, playlistLength: _playlist.length, hasPlaybackError: _lastPlaybackError != null,
+      isCompleted: _trackCompleted, lastPrevRestartAtMs: _lastPrevRestartAtMs, nowMs: nowMs,
+    );
+    if (shouldRestart) {
+      _lastPrevRestartAtMs = nowMs;
+      if (_playlist.length == 1 && (_duration <= Duration.zero || _lastPlaybackError != null)) { await playTrack(_playlist.first, preferredIndex: 0, recordHistoryIndex: false); return; }
+      await seek(Duration.zero); if (!_isPlaying) await resume(); return;
+    }
+    _lastPrevRestartAtMs = 0;
+    final idx = AudioQueueOpsHelper.resolvePreviousTargetIndex(length: _playlist.length, currentIndex: _currentIndex, loopMode: _loopMode, historyIndices: _historyIndices);
+    await playTrack(_playlist[idx], preferredIndex: idx, recordHistoryIndex: false);
   }
 
   /// 循环切换模式: sequence -> listLoop -> singleLoop -> shuffle
   void cycleLoopMode() {
-    _loopMode = switch (_loopMode) {
-      AudioLoopMode.sequence => AudioLoopMode.listLoop,
-      AudioLoopMode.listLoop => AudioLoopMode.singleLoop,
-      AudioLoopMode.singleLoop => AudioLoopMode.shuffle,
-      AudioLoopMode.shuffle => AudioLoopMode.sequence,
-    };
+    _loopMode = switch (_loopMode) { AudioLoopMode.sequence => AudioLoopMode.listLoop, AudioLoopMode.listLoop => AudioLoopMode.singleLoop, AudioLoopMode.singleLoop => AudioLoopMode.shuffle, AudioLoopMode.shuffle => AudioLoopMode.sequence };
     notifyListeners();
   }
 
@@ -334,30 +342,19 @@ class AudioService extends ChangeNotifier {
   double _masterVolume = 100.0; double get volume => _player?.state.volume ?? _masterVolume;
   Future<void> setMasterVolume(double ratio) async { _masterVolume = (ratio.clamp(0.0, 1.0) * 100.0).toDouble(); if (_player != null) await _player!.setVolume(_masterVolume); }
   Future<void> setPlaybackRate(double rate) async {
-    _playbackRate = (rate.clamp(0.25, 3.0) * 100).round() / 100;
-    await AudioSoundEffectService.instance.setBasePlaybackRate(_playbackRate);
+    _playbackRate = (rate.clamp(0.25, 3.0) * 100).round() / 100; await AudioSoundEffectService.instance.setBasePlaybackRate(_playbackRate);
     final track = _currentTrack;
     if (track != null && track.effectiveAudioMode.isSpokenContent) {
-      final key = AudiobookPrefsHelper.resolveBookKey(track);
       _bookPrefs = _bookPrefs.copyWith(playbackRate: _playbackRate);
-      await AudiobookPrefsHelper.saveBookPrefs(key, _bookPrefs);
-    } else if (track == null || track.effectiveAudioMode == AudioMode.music) {
-      await AudiobookPrefsHelper.setMusicBaseRate(_playbackRate);
-    }
+      await AudiobookPrefsHelper.saveBookPrefs(AudiobookPrefsHelper.resolveBookKey(track), _bookPrefs);
+    } else if (track == null || track.effectiveAudioMode == AudioMode.music) { await AudiobookPrefsHelper.setMusicBaseRate(_playbackRate); }
     notifyListeners();
   }
 
   Future<void> updateCurrentBookPrefs({double? playbackRate, int? skipIntroSec, int? skipOutroSec}) async {
-    final next = _bookPrefs.copyWith(playbackRate: playbackRate, skipIntroSec: skipIntroSec, skipOutroSec: skipOutroSec);
-    _bookPrefs = next;
-    final track = _currentTrack;
-    if (track != null && track.effectiveAudioMode.isSpokenContent) {
-      await AudiobookPrefsHelper.saveBookPrefs(AudiobookPrefsHelper.resolveBookKey(track), next);
-    }
-    if (playbackRate != null) {
-      _playbackRate = next.playbackRate;
-      await AudioSoundEffectService.instance.setBasePlaybackRate(_playbackRate);
-    }
+    _bookPrefs = _bookPrefs.copyWith(playbackRate: playbackRate, skipIntroSec: skipIntroSec, skipOutroSec: skipOutroSec);
+    if (_currentTrack?.effectiveAudioMode.isSpokenContent == true) await AudiobookPrefsHelper.saveBookPrefs(AudiobookPrefsHelper.resolveBookKey(_currentTrack!), _bookPrefs);
+    if (playbackRate != null) { _playbackRate = _bookPrefs.playbackRate; await AudioSoundEffectService.instance.setBasePlaybackRate(_playbackRate); }
     notifyListeners();
   }
 
@@ -365,13 +362,7 @@ class AudioService extends ChangeNotifier {
     final lrc = AudiobookTranscriptHelper.convertTextToSyncedTranscript(rawText, _duration.inSeconds);
     if (lrc.isNotEmpty) setLyric(lrc, sourceLabel: '听书同步文稿');
   }
-
-  void setLyric(String lrcText, {String? sourceLabel}) {
-    if (_currentTrack != null && sourceLabel != null) _currentTrack = _currentTrack!.copyWith(lyricSource: sourceLabel);
-    _updateLyrics(lrcText);
-    _updateCurrentLyric();
-    notifyListeners();
-  }
+  void setLyric(String lrcText, {String? sourceLabel}) { if (_currentTrack != null && sourceLabel != null) _currentTrack = _currentTrack!.copyWith(lyricSource: sourceLabel); _updateLyrics(lrcText); _updateCurrentLyric(); notifyListeners(); }
   void adjustLyricOffset(int deltaMs) { _lyricOffsetMs += deltaMs; _updateCurrentLyric(); notifyListeners(); }
   void resetLyricOffset() { _lyricOffsetMs = 0; _updateCurrentLyric(); notifyListeners(); }
   void seekToLyric(LyricLine line) => seek(Duration(milliseconds: (line.timeMs - _lyricOffsetMs).clamp(0, 0x7fffffff)));
@@ -394,11 +385,11 @@ class AudioService extends ChangeNotifier {
     sleep.startTimer(minutes);
   }
   void _handleTrackCompleted() {
-    if (_currentTrack == null || _openedRequest != _playRequest) return;
-    if (_duration <= Duration.zero && _position <= Duration.zero) return;
-    if (_position.inSeconds < 3 && _duration.inSeconds > 10) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!AudioQueueOpsHelper.shouldAcceptTrackCompletion(hasTrack: _currentTrack != null, requestMatched: _openedRequest == _playRequest, duration: _duration, position: _position, playRequest: _playRequest, lastCompletedRequest: _lastCompletedRequest, lastCompletedAtMs: _lastCompletedAtMs, nowMs: nowMs)) return;
+    _lastCompletedRequest = _playRequest; _lastCompletedAtMs = nowMs; _trackCompleted = true; _isPlaying = false; notifyListeners();
     if (SleepTimerService.instance.consumeStopAfterCurrent()) { pause(); return; }
-    if (_loopMode == AudioLoopMode.singleLoop) { seek(Duration.zero); resume(); return; }
+    if (_loopMode == AudioLoopMode.singleLoop) { if (_duration <= Duration.zero && _currentIndex >= 0 && _currentIndex < _playlist.length) { unawaited(playTrack(_playlist[_currentIndex], preferredIndex: _currentIndex, resetErrorBreaker: false, recordHistoryIndex: false)); return; } unawaited(seek(Duration.zero).then((_) => resume())); return; }
     if (_loopMode == AudioLoopMode.sequence && _currentIndex >= _playlist.length - 1) { pause(); return; }
     next();
   }
@@ -418,19 +409,25 @@ class AudioService extends ChangeNotifier {
       final noCleanUrl = AudioStreamResilienceHelper.buildNoCleanFallbackUrl(cur.url);
       if (noCleanUrl != null) {
         _triedNoCleanAudioFallback = true;
-        unawaited(_player?.open(Media(noCleanUrl)).catchError((_) {}));
+        unawaited(_player?.open(Media(noCleanUrl, httpHeaders: _currentHeaders.isNotEmpty ? _currentHeaders : null)).catchError((_) {}));
         return;
       }
     }
     if (cur.isLive) {
       final delay = AudioStreamResilienceHelper.computeLiveReconnectDelay(_liveReconnectAttempt++);
       if (delay != null) {
+        final reqSnapshot = _playRequest;
         _liveReconnectTimer?.cancel();
         _liveReconnectTimer = Timer(delay, () {
-          if (_currentTrack?.id == cur.id) unawaited(_player?.open(Media(cur.url)).catchError((_) {}));
+          if (_currentTrack?.id == cur.id && !_userPaused && _playRequest == reqSnapshot) unawaited(_player?.open(Media(cur.url, httpHeaders: _currentHeaders.isNotEmpty ? _currentHeaders : null)).catchError((_) {}));
         });
         return;
       }
+    }
+    if (!cur.isLive && !_retriedExpiredRefresh && AudioStreamResilienceHelper.isExpiredUrlError(err) && _currentIndex >= 0 && _currentIndex < _playlist.length) {
+      _retriedExpiredRefresh = true; AudioQueuePreloader.instance.invalidate(cur, _currentIndex);
+      unawaited(playTrack(_playlist[_currentIndex], preferredIndex: _currentIndex, initialPosition: _position.inSeconds > 3 ? _position : null, resetErrorBreaker: false, recordHistoryIndex: false, resetExpiredRefresh: false));
+      return;
     }
     AudioQueuePreloader.instance.invalidate(cur, _currentIndex);
     debugPrint('[AudioService] 播放异常: $err');
@@ -440,6 +437,7 @@ class AudioService extends ChangeNotifier {
       unawaited(next(resetErrorBreaker: false));
     } else {
       _lastPlaybackError = _playlist.length > 1 ? '连续多首曲目无法播放，已暂停切歌' : '「${cur.title}」播放失败';
+      _isPlaying = false; _isBuffering = false;
       notifyListeners();
       unawaited(pause());
     }
@@ -507,10 +505,7 @@ class AudioService extends ChangeNotifier {
   }
 
   Future<void> _flushPlaybackProgress({bool force = false}) async {
-    _lastHistorySyncAt = await AudioQueueOpsHelper.flushProgress(
-      track: _currentTrack, currentIndex: _currentIndex, position: _position,
-      duration: _duration, lastHistorySyncAt: _lastHistorySyncAt, force: force,
-    );
+    _lastHistorySyncAt = await AudioQueueOpsHelper.flushProgress(track: _currentTrack, currentIndex: _currentIndex, position: _position, duration: _duration, lastHistorySyncAt: _lastHistorySyncAt, force: force);
   }
 
   Future<void> _restoreAudiobookBreakpoint(AudioTrack track) async {
@@ -523,18 +518,24 @@ class AudioService extends ChangeNotifier {
   }
 
   @visibleForTesting
+  void handlePlaybackErrorForTest(String err) => _handlePlaybackError(err);
+  @visibleForTesting
+  bool get isUserPausedForTest => _userPaused;
+  @visibleForTesting
+  bool get hasPendingBreakpointTimerForTest => _breakpointDebounceTimer?.isActive ?? false;
+  @visibleForTesting
   void seedStateForTest({AudioTrack? track, List<AudioTrack>? playlist, int currentIndex = 0, Duration position = Duration.zero, Duration duration = Duration.zero, double playbackRate = 1.0, AudiobookPrefs? bookPrefs}) {
-    _currentTrack = track;
-    if (playlist != null) _playlist = playlist;
+    _currentTrack = track; if (playlist != null) _playlist = playlist;
     _currentIndex = playlist != null && playlist.isNotEmpty ? currentIndex.clamp(0, playlist.length - 1) : -1;
-    _position = position; _duration = duration; _playbackRate = playbackRate;
+    _position = position; _duration = duration; _playbackRate = playbackRate; _openedRequest = _playRequest;
     if (bookPrefs != null) _bookPrefs = bookPrefs;
     notifyListeners();
   }
 
   void syncOnResume() {
     if (_player != null && _currentTrack != null) {
-      _isPlaying = _player!.state.playing; _position = _player!.state.position; _duration = _player!.state.duration;
+      _isPlaying = _player!.state.playing; _position = _player!.state.position;
+      _duration = AudioQueueOpsHelper.resolveEffectiveDuration(incoming: _player!.state.duration, current: _duration, trackDuration: _currentTrack?.duration);
       _updateCurrentLyric(); notifyListeners();
     }
   }

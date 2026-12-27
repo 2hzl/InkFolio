@@ -18,6 +18,7 @@ enum StallRecoveryAction {
 class PlayerStallWatchdog {
   final Duration hardStallThreshold;
   final Duration thrashWindow;
+  final Duration thrashProgressResetThreshold;
   final int thrashCountThreshold;
   final Duration switchCooldown;
   final Duration startupTimeout;
@@ -50,6 +51,7 @@ class PlayerStallWatchdog {
   PlayerStallWatchdog({
     this.hardStallThreshold = const Duration(milliseconds: 6500),
     this.thrashWindow = const Duration(seconds: 25),
+    this.thrashProgressResetThreshold = const Duration(milliseconds: 2500),
     this.thrashCountThreshold = 3,
     this.switchCooldown = const Duration(seconds: 8),
     this.startupTimeout = const Duration(seconds: 18),
@@ -251,8 +253,13 @@ class PlayerStallWatchdog {
       return StallRecoveryAction.none;
     }
 
-    if (_recentStallOnsets.isNotEmpty && position != _positionAtThrashStart) {
-      _recentStallOnsets.clear();
+    if (_recentStallOnsets.isNotEmpty) {
+      final netAdvance = position - _positionAtThrashStart;
+      // 仅当净推进达到健康流畅步长 (>=2.5s) 或发生回跳 Seek 时才清空抽搐窗口；
+      // 防止弱网“播 300ms → 卡 2s → 播 300ms → 卡 2s”微步推进把窗口反复归零
+      if (netAdvance.isNegative || netAdvance >= thrashProgressResetThreshold) {
+        _recentStallOnsets.clear();
+      }
     }
     if (!isBuffering) {
       _bufferingStartedAt = null;

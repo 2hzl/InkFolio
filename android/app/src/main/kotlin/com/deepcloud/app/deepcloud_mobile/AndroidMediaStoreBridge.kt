@@ -8,6 +8,8 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -90,7 +92,7 @@ object AndroidMediaStoreBridge {
 
     private fun hasAudioPermission(activity: Activity): Boolean {
         val perm = requiredAudioPermission() ?: return true
-        return activity.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+        return ContextCompat.checkSelfPermission(activity, perm) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun handleQueryAudio(activity: Activity, result: MethodChannel.Result) {
@@ -115,7 +117,7 @@ object AndroidMediaStoreBridge {
         if (shouldRequest) {
             activity.runOnUiThread {
                 try {
-                    activity.requestPermissions(arrayOf(perm), REQUEST_CODE_AUDIO_PERMISSION)
+                    ActivityCompat.requestPermissions(activity, arrayOf(perm), REQUEST_CODE_AUDIO_PERMISSION)
                 } catch (_: Throwable) {
                     val waiting = synchronized(pendingLock) {
                         requestingPermission = false

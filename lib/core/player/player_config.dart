@@ -10,6 +10,7 @@ import 'player_lifecycle_guard.dart';
 import 'player_picture_config_service.dart';
 import 'player_stall_watchdog.dart';
 import 'player_tv_sync_helper.dart';
+export 'player_adaptive_decode_governor.dart';
 
 // FFI bindings for Windows Environment Variables
 typedef _SetEnvNative = Int32 Function(Pointer<Utf16> lpName, Pointer<Utf16> lpValue);
@@ -203,7 +204,8 @@ Map<String, String> buildDeepCloudStreamingProperties({
   bool isLiveStream = false,
 }) {
   final tv = isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv();
-  final tvOverrides = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: tv, tvHwdecMode: tvHwdecMode);
+  final winDesktop = isWindows ?? (!isMobile && !kIsWeb && Platform.isWindows);
+  final tvOverrides = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: tv, tvHwdecMode: tvHwdecMode, isWindows: winDesktop);
   if (!tv && isLiveStream) {
     tvOverrides['cache-pause-wait'] = '0.4';
     tvOverrides['demuxer-lavf-probesize'] = '524288';
@@ -225,7 +227,6 @@ Map<String, String> buildDeepCloudStreamingProperties({
   // 严禁设置 reconnect_at_eof=1：FFmpeg 读完 M3U8 正常 EOF 会被误判为断流，触发无限重连循环永不解码出帧
   // Windows 下 2023 版 libmpv 内置 mbedtls 在 HTTPS http_persistent+multiple_requests+reconnect 时易崩溃，
   // 默认仅在非 Windows 或显式允许（如 http://127.0.0.1 本地回环代理）时启用长连接复用，并完整保留协议白名单。
-  final winDesktop = isWindows ?? (!kIsWeb && Platform.isWindows);
   final enablePersistent = allowHttpPersistent ?? !winDesktop;
   final whitelist = kDeepCloudProtocolWhitelist.join(',');
   final lavfOpts = <String>[
@@ -410,9 +411,11 @@ Future<void> configurePlayerDirectAndUa(
 Future<void> _reapplySoftwareDecodeOverrides(dynamic platform) async {
   await platform.setProperty('hwdec', 'no');
   await platform.setProperty('vd-lavc-dr', 'no');
-  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-    await platform.setProperty('vd-lavc-threads', '4');
-  }
+  final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+  await platform.setProperty(
+    'vd-lavc-threads',
+    PlayerTvSyncHelper.resolveSoftwareDecodeThreads(isMobile: isMobile),
+  );
   await platform.setProperty('demuxer-lavf-probesize', '4194304');
   await platform.setProperty('demuxer-lavf-analyzeduration', '2.5');
 }
@@ -434,7 +437,13 @@ Future<void> applyAudioDelayAndHwdec(
         isTv: isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv(),
         preferredMode: hwdecMode,
       );
-      _hwDecodeDisabledPlayers[player] = resolved == 'no';
+      final isSw = resolved == 'no';
+      _hwDecodeDisabledPlayers[player] = isSw;
+      final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+      await platform.setProperty(
+        'vd-lavc-threads',
+        isSw ? PlayerTvSyncHelper.resolveSoftwareDecodeThreads(isMobile: isMobile) : (isMobile ? '2' : '0'),
+      );
       await platform.setProperty('hwdec', resolved);
     }
   } catch (e) {

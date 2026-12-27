@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import '../auth/cloud_auth_service.dart';
 import '../sync/sync_manager.dart';
 import 'cloud_stomp_transport_adapter.dart';
@@ -219,9 +220,22 @@ class TogetherRoomService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _notifySafely() {
+    try {
+      final binding = SchedulerBinding.instance;
+      if (binding.schedulerPhase == SchedulerPhase.persistentCallbacks ||
+          binding.schedulerPhase == SchedulerPhase.transientCallbacks ||
+          binding.schedulerPhase == SchedulerPhase.midFrameMicrotasks) {
+        binding.addPostFrameCallback((_) => notifyListeners());
+        return;
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+
   void updateActiveRuleMedia(TogetherActiveRuleMedia? media) {
     _activeRuleMedia = media;
-    notifyListeners();
+    _notifySafely();
   }
 
   Future<List<TogetherRoomInfo>> listRooms() async {

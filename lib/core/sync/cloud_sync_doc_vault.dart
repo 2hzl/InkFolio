@@ -54,7 +54,7 @@ class CloudSyncDocVault {
     if (vo is! Map || vo['exists'] != true) {
       return (ok: true, exists: false, secrets: null, version: 0);
     }
-    final version = (vo['version'] as num?)?.toInt() ?? 0;
+    final version = CloudSyncDocCodec.asInt(vo['version']);
     final envelope = CloudSyncDocCodec.decodeJsonMap(vo['payload']);
     if (!E2eeSyncKeyService.isEncryptedEnvelope(envelope)) {
       return (ok: true, exists: false, secrets: null, version: version);
@@ -145,7 +145,7 @@ class CloudSyncDocVault {
         final status = res?.statusCode ?? 0;
         if (status >= 200 && status < 300) {
           final vo = CloudSyncDocCodec.unwrapData(res?.data);
-          final nextVer = vo is Map ? ((vo['version'] as num?)?.toInt() ?? version + 1) : version + 1;
+          final nextVer = vo is Map ? CloudSyncDocCodec.asInt(vo['version'], version + 1) : version + 1;
           final nextHash = vo is Map ? '${vo['contentHash'] ?? ''}' : '';
           await writeKv(
             _metaKey(uid),
@@ -155,8 +155,8 @@ class CloudSyncDocVault {
         }
         if (status == 409 && attempt == 0) {
           final vo = CloudSyncDocCodec.unwrapData(res?.data);
-          final freshVer = vo is Map ? (vo['version'] as num?)?.toInt() : null;
-          if (freshVer != null) {
+          final freshVer = vo is Map && vo['version'] != null ? CloudSyncDocCodec.asInt(vo['version'], -1) : -1;
+          if (freshVer >= 0) {
             version = freshVer;
             continue;
           }

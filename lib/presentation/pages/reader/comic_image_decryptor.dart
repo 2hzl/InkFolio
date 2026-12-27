@@ -152,10 +152,22 @@ class ComicImageDecryptor {
   };
   var __b64DecodeBytes = function(b64) {
     if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'));
-    var bin = (typeof atob === 'function') ? atob(b64) : (typeof base64Decode === 'function' ? base64Decode(b64) : '');
-    var u8 = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i) & 0xff;
-    return u8;
+    var clean = String(b64 || '').replace(/\\s+/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+\$/g, '');
+    var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    var outLen = (clean.length * 3) >> 2;
+    var u8 = new Uint8Array(outLen);
+    var p = 0;
+    for (var i = 0; i < clean.length; i += 4) {
+      var a = chars.indexOf(clean.charAt(i));
+      var b = chars.indexOf(clean.charAt(i + 1));
+      var c = i + 2 < clean.length ? chars.indexOf(clean.charAt(i + 2)) : -1;
+      var d = i + 3 < clean.length ? chars.indexOf(clean.charAt(i + 3)) : -1;
+      if (a < 0 || b < 0) break;
+      u8[p++] = ((a << 2) | (b >> 4)) & 0xff;
+      if (c >= 0 && p < outLen) u8[p++] = (((b & 15) << 4) | (c >> 2)) & 0xff;
+      if (d >= 0 && p < outLen) u8[p++] = (((c & 3) << 6) | d) & 0xff;
+    }
+    return p === outLen ? u8 : u8.subarray(0, p);
   };
 
   var __g = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);

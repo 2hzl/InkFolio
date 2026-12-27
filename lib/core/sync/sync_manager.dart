@@ -6,6 +6,7 @@ import '../database/app_database.dart';
 import '../market/rule_import_service.dart';
 import 'sync_models.dart';
 import 'cloud_account_sync_service.dart';
+import 'cloud_sync_doc_models.dart';
 import 'cloud_sync_doc_service.dart';
 import 'secret_vault_bundle_adapter.dart';
 import 'webdav_domain_sync_service.dart';
@@ -270,9 +271,9 @@ class SyncManager extends ChangeNotifier {
                 'detailUrl': '${r['detail_url'] ?? ''}',
                 'picUrl': '${r['pic_url'] ?? ''}',
                 'mediaType': '${r['media_type'] ?? 'video'}',
-                'progressMs': ((r['progress'] as num?)?.toInt() ?? 0) * 1000,
-                'durationMs': ((r['duration'] as num?)?.toInt() ?? 0) * 1000,
-                'updatedAt': (r['update_time'] as num?)?.toInt() ?? 0,
+                'progressMs': CloudSyncDocCodec.asInt(r['progress']) * 1000,
+                'durationMs': CloudSyncDocCodec.asInt(r['duration']) * 1000,
+                'updatedAt': CloudSyncDocCodec.asInt(r['update_time']),
               })
           .toList();
       final uid = (CloudAuthService.instance.userId ?? '').trim();
@@ -302,9 +303,9 @@ class SyncManager extends ChangeNotifier {
                   'detail_url': h['detailUrl'] ?? '',
                   'pic_url': h['picUrl'] ?? '',
                   'media_type': h['mediaType'] ?? 'video',
-                  'progress': ((h['progressMs'] as num?)?.toInt() ?? 0) ~/ 1000,
-                  'duration': ((h['durationMs'] as num?)?.toInt() ?? 0) ~/ 1000,
-                  'update_time': (h['updatedAt'] as num?)?.toInt() ?? 0,
+                  'progress': CloudSyncDocCodec.asInt(h['progressMs']) ~/ 1000,
+                  'duration': CloudSyncDocCodec.asInt(h['durationMs']) ~/ 1000,
+                  'update_time': CloudSyncDocCodec.asInt(h['updatedAt']),
                 })
             .toList();
         await AppDatabase.instance.runWithoutChangeNotification(
@@ -351,6 +352,7 @@ class SyncManager extends ChangeNotifier {
 
   /// 推送至 WebDAV (默认仅推送轻量增量补丁，forceFull=true 执行全量快照推送)
   Future<SyncResult> pushToWebDav({bool forceFull = false, bool? compactSnapshot}) async {
+    if (_isSyncing) return SyncResult(success: true, skipped: true, message: '同步正在执行中');
     _isSyncing = true;
     notifyListeners();
 
@@ -373,6 +375,7 @@ class SyncManager extends ChangeNotifier {
 
   /// 从 WebDAV 拉取 (默认增量合流优先，forceFull=true 执行全量快照+增量重放)
   Future<SyncResult> pullFromWebDav({bool forceFull = false, bool? includeHikerIngest}) async {
+    if (_isSyncing) return SyncResult(success: true, skipped: true, message: '同步正在执行中');
     _isSyncing = true;
     notifyListeners();
 
@@ -425,6 +428,7 @@ class SyncManager extends ChangeNotifier {
 
   /// 发送给局域网目标设备 (如将手机/PC 数据推送到 TV)
   Future<SyncResult> sendToLanDevice(String targetIpWithPort) async {
+    if (_isSyncing) return SyncResult(success: true, skipped: true, message: '同步正在执行中');
     _isSyncing = true;
     notifyListeners();
 

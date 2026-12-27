@@ -13,7 +13,11 @@ class DslAppCapabilityBindingStore {
   DslAppCapabilityBindingStore._();
 
   static const String _keyPrefix = 'dsl_app_disabled_deps:';
+  static const String _roleSeparator = '::role:';
   static final Map<String, Set<String>> _cache = {};
+
+  static String roleKey(String depAppId, String role) =>
+      '${depAppId.trim()}$_roleSeparator${role.trim()}';
 
   static Set<String> disabledDepsSync(String hostAppId) =>
       Set.unmodifiable(_cache[hostAppId.trim()] ?? const <String>{});
@@ -23,6 +27,35 @@ class DslAppCapabilityBindingStore {
     final dep = depAppId.trim();
     if (host.isEmpty || dep.isEmpty) return false;
     return _cache[host]?.contains(dep) ?? false;
+  }
+
+  static bool isRoleSpecificallyDisabledSync(String hostAppId, String depAppId, String role) {
+    final host = hostAppId.trim();
+    final dep = depAppId.trim();
+    final cleanRole = role.trim();
+    if (host.isEmpty || dep.isEmpty || cleanRole.isEmpty) return false;
+    return _cache[host]?.contains(roleKey(dep, cleanRole)) ?? false;
+  }
+
+  static bool isRoleDisabledSync(String hostAppId, String depAppId, String role) {
+    final host = hostAppId.trim();
+    final dep = depAppId.trim();
+    final cleanRole = role.trim();
+    if (host.isEmpty || dep.isEmpty) return false;
+    final set = _cache[host];
+    if (set == null || set.isEmpty) return false;
+    if (set.contains(dep)) return true;
+    if (cleanRole.isEmpty) return false;
+    return set.contains(roleKey(dep, cleanRole));
+  }
+
+  static Future<void> _persist(String host, Set<String> current) async {
+    _cache[host] = current;
+    DslIsolateExecutor().evictPipelineCache(host);
+    ContributionRegistry.instance.notifyContributionChanged();
+    try {
+      await AppDatabase.instance.putVar('$_keyPrefix$host', jsonEncode(current.toList()..sort()));
+    } catch (_) {}
   }
 
   static Future<Set<String>> ensureLoaded(String hostAppId) async {
@@ -57,15 +90,40 @@ class DslAppCapabilityBindingStore {
     final current = Set<String>.from(_cache[host] ?? await ensureLoaded(host));
     if (enabled) {
       current.remove(dep);
+      current.removeWhere((k) => k.startsWith('$dep$_roleSeparator'));
     } else {
       current.add(dep);
     }
-    _cache[host] = current;
-    DslIsolateExecutor().evictPipelineCache(host);
-    ContributionRegistry.instance.notifyContributionChanged();
-    try {
-      await AppDatabase.instance.putVar('$_keyPrefix$host', jsonEncode(current.toList()..sort()));
-    } catch (_) {}
+    await _persist(host, current);
+  }
+
+  static Future<void> setRoleEnabled(
+    String hostAppId,
+    String depAppId,
+    String role,
+    bool enabled, {
+    List<String> allRoles = const [],
+  }) async {
+    final host = hostAppId.trim();
+    final dep = depAppId.trim();
+    final cleanRole = role.trim();
+    if (host.isEmpty || dep.isEmpty || cleanRole.isEmpty) return;
+    final current = Set<String>.from(_cache[host] ?? await ensureLoaded(host));
+    final key = roleKey(dep, cleanRole);
+    if (enabled) {
+      if (current.remove(dep) && allRoles.isNotEmpty) {
+        for (final other in allRoles) {
+          final cleanOther = other.trim();
+          if (cleanOther.isNotEmpty && cleanOther != cleanRole) {
+            current.add(roleKey(dep, cleanOther));
+          }
+        }
+      }
+      current.remove(key);
+    } else {
+      current.add(key);
+    }
+    await _persist(host, current);
   }
 
   static void resetForTest() => _cache.clear();
@@ -77,36 +135,46 @@ class DslAppCapabilityBindingStore {
     final appsMap = <String, bool>{};
     final rolesMap = <String, bool>{};
 
-    bool isAppActive(String targetAppId) {
+    bool isBundleRoleActive(String bundleId, String? role) {
+      final bundle = reg.bundleFor(bundleId);
+      if (bundle == null || !reg.isPackageEnabled(bundleId)) return false;
+      if (role == null || role.isEmpty) return !isDisabledSync(hostAppId, bundleId);
+      if (isRoleDisabledSync(hostAppId, bundleId, role)) return false;
+      final roleProviders = bundle.providers.where((p) => p.role == role);
+      if (roleProviders.isEmpty) return !isDisabledSync(hostAppId, bundleId);
+      return roleProviders.any((p) => reg.providers.isEnabled(p.uniqueKey));
+    }
+
+    bool isTargetActive(String targetAppId, {String? role}) {
       if (targetAppId.trim().isEmpty) return false;
-      final bundle = reg.bundleFor(targetAppId);
-      if (bundle != null && reg.isPackageEnabled(targetAppId) && !isDisabledSync(hostAppId, targetAppId)) {
-        return true;
+      if (reg.bundleFor(targetAppId) != null) {
+        return isBundleRoleActive(targetAppId, role);
       }
       final replacementId = reg.findActiveReplacementId(targetAppId);
-      if (replacementId != null && !isDisabledSync(hostAppId, replacementId)) {
-        return true;
+      if (replacementId != null) {
+        return isBundleRoleActive(replacementId, role);
       }
       return false;
     }
 
     for (final bundle in reg.registeredBundles) {
       if (bundle.providerId == 'builtin' || bundle.providerId.startsWith('hiker:')) continue;
-      final active = isAppActive(bundle.providerId);
+      final active = isBundleRoleActive(bundle.providerId, null);
       appsMap[bundle.providerId] = active;
       if (active) {
         for (final p in bundle.providers) {
-          if (reg.providers.isEnabled(p.uniqueKey)) {
+          if (reg.providers.isEnabled(p.uniqueKey) &&
+              !isRoleDisabledSync(hostAppId, bundle.providerId, p.role)) {
             rolesMap[p.role] = true;
           }
         }
       }
     }
 
-    bool hasNetdisk = isAppActive('toolkit-netdisk-accounts');
+    bool hasNetdisk = isTargetActive('toolkit-netdisk-accounts', role: 'stream-resolver');
     if (!hasNetdisk) {
       for (final p in reg.providers.listByRole('stream-resolver', onlyEnabled: true)) {
-        if (!isDisabledSync(hostAppId, p.providerId) &&
+        if (!isRoleDisabledSync(hostAppId, p.providerId, p.role) &&
             (p.providerId.contains('netdisk') || p.pipeline == 'listAccounts')) {
           hasNetdisk = true;
           break;
@@ -120,12 +188,14 @@ class DslAppCapabilityBindingStore {
       'apps': appsMap,
       'roles': rolesMap,
       'hasNetdisk': hasNetdisk,
-      'hasNetdiskResolver': isAppActive('toolkit-netdisk-resolver'),
-      'hasCatvod': isAppActive('toolkit-catvod-host'),
-      'hasTracker': isAppActive('toolkit-series-tracker') || (rolesMap['tracker-provider'] == true),
-      'hasTmdb': isAppActive('toolkit-tmdb-scraper') || (rolesMap['metadata-provider'] == true),
-      'hasTvbox': isAppActive('toolkit-tvbox-live-hub'),
-      'hasEnvDetector': isAppActive('toolkit-env-detector'),
+      'hasNetdiskResolver': isTargetActive('toolkit-netdisk-resolver', role: 'stream-resolver'),
+      'hasCatvod': isTargetActive('toolkit-catvod-host', role: 'searchable-source'),
+      'hasTracker': isTargetActive('toolkit-series-tracker', role: 'tracker-provider') ||
+          (rolesMap['tracker-provider'] == true),
+      'hasTmdb': isTargetActive('toolkit-tmdb-scraper', role: 'metadata-provider') ||
+          (rolesMap['metadata-provider'] == true),
+      'hasTvbox': isTargetActive('toolkit-tvbox-live-hub', role: 'catalog-provider'),
+      'hasEnvDetector': isTargetActive('toolkit-env-detector', role: 'system-utility'),
       'hasMagnet': hasMagnet,
     };
   }

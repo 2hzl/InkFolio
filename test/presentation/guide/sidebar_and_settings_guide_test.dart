@@ -79,8 +79,8 @@ void main() {
     );
     expect(steps.any((s) => s.anchorId == FeatureGuideAnchors.sidebarNavApps),
         isTrue);
-    expect(steps.any((s) => s.title == '导航 2：我的程序'), isTrue);
-    expect(steps.any((s) => s.title == '导航 11：系统设置'), isTrue);
+    expect(steps.any((s) => s.title == '导航 2：应用'), isTrue);
+    expect(steps.any((s) => s.title == '底部工具：设置'), isTrue);
     final mcpSteps = FeatureGuideScripts.stepsForChapter(
       GuideChapter.mcpSetup,
       isOfflineOnly: true,
@@ -140,17 +140,16 @@ void main() {
       await tester.pump(const Duration(milliseconds: 80));
     }
 
-    expect(find.text('导航 1：最近浏览（默认首屏）'), findsOneWidget);
+    expect(find.text('导航 1：最近（默认首屏）'), findsOneWidget);
     expect(FeatureGuideAnchorRegistry.instance.requestedSidebarSection.value,
         'history');
-    expect(find.text('最近浏览'), findsWidgets);
 
-    // Advance to 导航 2：我的程序 -> 搜索 -> 分组 -> 管理 -> 列表
+    // Advance to 导航 2：应用 -> 搜索 -> 分组 -> 管理 -> 列表
     await tester.tap(find.byKey(const ValueKey('guide_next_btn')));
     for (var j = 0; j < 5; j++) {
       await tester.pump(const Duration(milliseconds: 80));
     }
-    expect(find.text('导航 2：我的程序'), findsOneWidget);
+    expect(find.text('导航 2：应用'), findsOneWidget);
     expect(FeatureGuideAnchorRegistry.instance.requestedSidebarSection.value,
         'apps');
     expect(

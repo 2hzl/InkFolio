@@ -174,10 +174,23 @@ class AudioQueueCluster {
           albumTitle: activeTrack.album,
           detailUrl: effectiveDetailUrl,
         );
-    final effectiveBookId = (activeTrack.bookId ?? '').trim().isNotEmpty
-        ? activeTrack.bookId
-        : (isAudiobook && effectiveDetailUrl.isNotEmpty ? effectiveDetailUrl : null);
     final seriesName = (activeTrack.album ?? anchorItem?.extra['__seriesTitle']?.toString() ?? '').trim();
+    final rawBookId = (activeTrack.bookId ?? '').trim();
+    final cleanDetailBookId = effectiveDetailUrl.isNotEmpty &&
+            !effectiveDetailUrl.startsWith('hiker://empty')
+        ? effectiveDetailUrl
+        : '';
+    final fallbackRuleSeries = [
+      (activeTrack.ruleTitle ?? rule?.title ?? '').trim(),
+      seriesName,
+    ].where((s) => s.isNotEmpty).join('::');
+    final effectiveBookId = rawBookId.isNotEmpty && !rawBookId.startsWith('hiker://empty')
+        ? rawBookId
+        : (isAudiobook
+            ? (cleanDetailBookId.isNotEmpty
+                ? cleanDetailBookId
+                : (fallbackRuleSeries.isNotEmpty ? 'ab:$fallbackRuleSeries' : null))
+            : null);
     final effectiveAlbum = seriesName.isNotEmpty ? seriesName : null;
     final cleanedAnchor = _enrichTrack(
       activeTrack,
@@ -289,7 +302,11 @@ class AudioQueueCluster {
       isAudiobook: base.isAudiobook || isAudiobook,
       audioMode: base.audioMode != AudioMode.music ? base.audioMode : (isAudiobook ? AudioMode.audiobook : AudioMode.music),
       isLive: base.isLive,
-      bookId: base.bookId ?? bookId,
+      bookId: (base.bookId != null &&
+              base.bookId!.trim().isNotEmpty &&
+              !base.bookId!.trim().startsWith('hiker://empty'))
+          ? base.bookId!.trim()
+          : bookId,
       chapterIndex: base.chapterIndex ?? chapterIndex,
       ruleTitle: ruleTitle ?? base.ruleTitle,
       detailUrl: base.detailUrl,

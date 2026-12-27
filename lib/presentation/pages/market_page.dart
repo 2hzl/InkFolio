@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../core/market/market_kit_fetcher.dart';
 import '../../core/market/market_replaced_rule_cleanup.dart';
 import '../../core/market/market_service.dart';
+import '../kit/market_kit_banner_section.dart';
 import '../../core/toolkits/capability_base_onboarding_service.dart';
 import '../../domain/dsl/deep_app_onboarding_guide.dart';
 import '../../domain/models/rule.dart';
@@ -49,6 +51,7 @@ class _MarketPageState extends State<MarketPage> {
   String _searchKeyword = '';
 
   List<MarketRuleItem> _allMarketRules = [];
+  List<MarketKitItem> _marketKits = [];
   Map<String, HikerRule> _installedMap = {};
   Map<String, String> _installedInterfaces = {};
   Map<String, String> _installedHashes = {};
@@ -108,6 +111,9 @@ class _MarketPageState extends State<MarketPage> {
           ? await MarketService.instance.fetchMarketRules(
               subscriptionUrl: activeUrl, forceRefresh: forceRefresh)
           : const <MarketRuleItem>[];
+      final kits = (hasSource && widget.scope != MarketRuleScope.capabilities)
+          ? await MarketKitFetcher.fetchActiveRepoKits(subscriptionUrl: activeUrl)
+          : const <MarketKitItem>[];
       final installed = await MarketService.instance.getInstalledRuleMap();
       final installedInterfaces =
           await MarketService.instance.getInstalledInterfaceVersions();
@@ -117,6 +123,7 @@ class _MarketPageState extends State<MarketPage> {
       setState(() {
         _hasConfiguredSource = hasSource;
         _allMarketRules = rules;
+        _marketKits = kits;
         _installedMap = installed;
         _installedInterfaces = installedInterfaces;
         _installedHashes = installedHashes;
@@ -296,6 +303,11 @@ class _MarketPageState extends State<MarketPage> {
             totalCount: _batchTotal,
             onBatchUpdate: () => _handleBatchUpdate(_updatableRules),
           ),
+          if (_marketKits.isNotEmpty)
+            MarketKitBannerSection(
+              kits: _marketKits,
+              onKitApplied: () => _loadMarketData(forceRefresh: true),
+            ),
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
@@ -422,8 +434,7 @@ class _MarketPageState extends State<MarketPage> {
         if (mounted) _cleanupPolicy = nextPolicy;
       }
       final installed = await MarketService.instance.getInstalledRuleMap();
-      final installedInterfaces =
-          await MarketService.instance.getInstalledInterfaceVersions();
+      final installedInterfaces = await MarketService.instance.getInstalledInterfaceVersions();
       final installedHashes = await MarketService.instance.getInstalledHashes();
       if (mounted) {
         setState(() {
@@ -433,35 +444,20 @@ class _MarketPageState extends State<MarketPage> {
           _installingId = null;
         });
         if (item.isCapabilityBase) {
-          final guideVersion = DeepAppOnboardingGuide.versionFromSourceJson(
-              importedRule.sourceJson);
-          final shouldGuide = await CapabilityBaseOnboardingService.instance
-              .shouldPromptAfterInstall(importedRule.id,
-                  guideVersion: guideVersion);
+          final guideVersion = DeepAppOnboardingGuide.versionFromSourceJson(importedRule.sourceJson);
+          final shouldGuide = await CapabilityBaseOnboardingService.instance.shouldPromptAfterInstall(importedRule.id, guideVersion: guideVersion);
           if (shouldGuide && mounted) {
             await CapabilityBaseOnboardingDialog.show(
-              context,
-              capabilityKey: importedRule.id,
-              title: importedRule.title,
-              roles: item.roles,
-              rule: importedRule,
+              context, capabilityKey: importedRule.id, title: importedRule.title, roles: item.roles, rule: importedRule,
               onOpenWorkbench: () {
                 if (!mounted) return;
-                if (widget.embedded) {
-                  widget.onOpenRule?.call(importedRule);
-                } else {
-                  Navigator.of(context).pop(importedRule);
-                }
+                widget.embedded ? widget.onOpenRule?.call(importedRule) : Navigator.of(context).pop(importedRule);
               },
             );
             return;
           }
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                  content: Text(
-                      '已安装并注册能力底座「${importedRule.title}」（已隐身于小程序列表，可在侧边栏「能力底座」管理）')),
-            );
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已安装并注册能力底座「${importedRule.title}」（已隐身于小程序列表，可在侧边栏「能力底座」管理）')));
           }
           return;
         }
@@ -469,16 +465,10 @@ class _MarketPageState extends State<MarketPage> {
         await RuleImportPostPrompt.showAndMaybeOpen(
           context: context,
           importedRules: [importedRule],
-          message: isSubRuleInjection
-              ? '已将子规则「${item.title}」导入至主程序「${importedRule.title}」'
-              : '成功导入小程序: ${importedRule.title}',
+          message: isSubRuleInjection ? '已将子规则「${item.title}」导入至主程序「${importedRule.title}」' : '成功导入小程序: ${importedRule.title}',
           onOpenRule: (rule) {
             if (!mounted) return;
-            if (widget.embedded) {
-              widget.onOpenRule?.call(rule);
-            } else {
-              Navigator.of(context).pop(rule);
-            }
+            widget.embedded ? widget.onOpenRule?.call(rule) : Navigator.of(context).pop(rule);
           },
         );
       }

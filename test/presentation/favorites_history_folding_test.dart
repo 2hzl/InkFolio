@@ -67,11 +67,11 @@ void main() {
       for (var i = 0; i < 30; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
-        if (find.text('播放足迹 (1)').evaluate().isNotEmpty) break;
+        if (find.text('凡人修仙传').evaluate().isNotEmpty) break;
       }
 
       // 全部视图折叠成 1 张卡片，主来源 源B · +1源，显示第08集
-      expect(find.text('播放足迹 (1)'), findsOneWidget);
+      expect(find.text('足迹'), findsOneWidget);
       expect(find.text('凡人修仙传'), findsOneWidget);
       expect(find.text('第08集'), findsOneWidget);
       expect(find.text('源B · +1源'), findsOneWidget);
@@ -83,9 +83,9 @@ void main() {
       for (var i = 0; i < 30; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
-        if (find.text('播放足迹 (0)').evaluate().isNotEmpty) break;
+        if (find.text('凡人修仙传').evaluate().isEmpty) break;
       }
-      expect(find.text('播放足迹 (0)'), findsOneWidget);
+      expect(find.text('足迹'), findsOneWidget);
       expect(find.text('凡人修仙传'), findsNothing);
     });
   });

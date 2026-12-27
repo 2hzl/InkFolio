@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../../core/kernel/contribution_registry.dart';
+import '../../../core/kernel/slot_shortcut_codec.dart';
 import '../../theme/deep_ui_tokens.dart';
 import 'quark_browser_models.dart';
 
@@ -19,6 +21,7 @@ class QuarkBrowserDesktopBar extends StatelessWidget {
   final VoidCallback onToggleBookmark;
   final VoidCallback onOpenTabSwitcher;
   final ValueChanged<String> onMenuAction;
+  final Widget? trailingSlot;
 
   const QuarkBrowserDesktopBar({
     super.key,
@@ -36,6 +39,7 @@ class QuarkBrowserDesktopBar extends StatelessWidget {
     required this.onToggleBookmark,
     required this.onOpenTabSwitcher,
     required this.onMenuAction,
+    this.trailingSlot,
   });
 
   @override
@@ -106,6 +110,7 @@ class QuarkBrowserDesktopBar extends StatelessWidget {
           SizedBox(width: narrow ? 4 : 8),
           if (onWeb && !narrow)
             IconButton(icon: const Icon(Icons.home_outlined, size: 19), tooltip: '起始页', onPressed: onHome),
+          if (trailingSlot != null) trailingSlot!,
           QuarkTabCountBadge(count: tabCount, onTap: onOpenTabSwitcher),
           QuarkMoreMenuButton(ua: tab.ua, onSelected: onMenuAction),
         ],
@@ -125,6 +130,7 @@ class QuarkBrowserMobileBar extends StatelessWidget {
   final VoidCallback onHome;
   final VoidCallback onOpenTabSwitcher;
   final ValueChanged<String> onMenuAction;
+  final Widget? trailingSlot;
 
   const QuarkBrowserMobileBar({
     super.key,
@@ -136,6 +142,7 @@ class QuarkBrowserMobileBar extends StatelessWidget {
     required this.onHome,
     required this.onOpenTabSwitcher,
     required this.onMenuAction,
+    this.trailingSlot,
   });
 
   @override
@@ -156,6 +163,7 @@ class QuarkBrowserMobileBar extends StatelessWidget {
           IconButton(icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18), onPressed: onWeb ? onBack : null),
           IconButton(icon: const Icon(Icons.arrow_forward_ios_rounded, size: 18), onPressed: onWeb ? onForward : null),
           IconButton(icon: Icon(onWeb ? Icons.home_rounded : Icons.search_rounded, size: 22), onPressed: onHome),
+          if (trailingSlot != null) trailingSlot!,
           QuarkTabCountBadge(count: tabCount, onTap: onOpenTabSwitcher),
           QuarkMoreMenuButton(ua: tab.ua, onSelected: onMenuAction),
         ],
@@ -207,13 +215,20 @@ class QuarkMoreMenuButton extends StatelessWidget {
       icon: const Icon(Icons.more_horiz_rounded, size: 21),
       tooltip: '更多',
       onSelected: onSelected,
-      itemBuilder: (_) => [
-        const PopupMenuItem(value: 'bookmarks', child: Text('书签')),
-        const PopupMenuItem(value: 'history', child: Text('历史记录')),
-        const PopupMenuDivider(),
-        PopupMenuItem(value: 'ua', child: Text(ua == 'desktop' ? '切换手机版' : '切换电脑版')),
-        const PopupMenuItem(value: 'clear', child: Text('清理站点缓存')),
-      ],
+      itemBuilder: (_) {
+        final devSc = ContributionRegistry.instance.extensions.effectiveBrowserDevToolsShortcut();
+        return [
+          const PopupMenuItem(value: 'bookmarks', child: Text('书签')),
+          const PopupMenuItem(value: 'history', child: Text('历史记录')),
+          const PopupMenuDivider(),
+          PopupMenuItem(value: 'ua', child: Text(ua == 'desktop' ? '切换手机版' : '切换电脑版')),
+          PopupMenuItem(
+            value: 'devtools',
+            child: Text(SlotShortcutCodec.formatWithShortcut('开发者工具 / 扩展', devSc)),
+          ),
+          const PopupMenuItem(value: 'clear', child: Text('清理站点缓存')),
+        ];
+      },
     );
   }
 }

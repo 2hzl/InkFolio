@@ -72,7 +72,7 @@ class ActionScriptResultDispatcher {
               ? targetTitle.replaceFirst('toast://', '')
               : (targetUrl.startsWith('toast://') ? targetUrl.replaceFirst('toast://', '') : targetTitle);
           final toastMsg = ActionDialogHelper.safeDecodeUriComponent(rawToast);
-          if (context.mounted) {
+          if (context.mounted && toastMsg.trim().isNotEmpty) {
             final rootCtx = Navigator.maybeOf(context)?.context ?? context;
             if (rootCtx.mounted) ScaffoldMessenger.of(rootCtx).showSnackBar(SnackBar(content: Text(toastMsg)));
           }

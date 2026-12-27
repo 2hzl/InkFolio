@@ -1,6 +1,8 @@
 import 'dart:async';
-import 'package:cached_network_image/cached_network_image.dart';
+import 'dart:typed_data';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import '../../core/network/http_client.dart';
 import '../components/hiker_image.dart';
 import 'deep_ui_tokens.dart';
 
@@ -43,7 +45,20 @@ class CoverAmbientPalette {
         if (!parsed.url.startsWith('http://') && !parsed.url.startsWith('https://')) {
           return null;
         }
-        provider = CachedNetworkImageProvider(parsed.url, headers: parsed.headers);
+        final resp = await AppHttpClient.instance.directDio.get<List<int>>(
+          parsed.url,
+          options: Options(
+            responseType: ResponseType.bytes,
+            headers: parsed.headers,
+            sendTimeout: const Duration(seconds: 3),
+            receiveTimeout: const Duration(seconds: 3),
+          ),
+        );
+        final bytes = resp.data;
+        if (bytes == null || bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
+          return null;
+        }
+        provider = MemoryImage(Uint8List.fromList(bytes));
       }
 
       final scheme = await ColorScheme.fromImageProvider(
@@ -82,8 +97,8 @@ class CoverAmbientGlow extends StatefulWidget {
 
 class _CoverAmbientGlowState extends State<CoverAmbientGlow> {
   Color? _extracted;
-
   Brightness? _lastBrightness;
+  int _requestEpoch = 0;
 
   @override
   void didChangeDependencies() {
@@ -99,16 +114,23 @@ class _CoverAmbientGlowState extends State<CoverAmbientGlow> {
   void didUpdateWidget(covariant CoverAmbientGlow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.imageUrl != widget.imageUrl ||
-        oldWidget.fallbackReferer != widget.fallbackReferer) {
+        oldWidget.fallbackReferer != widget.fallbackReferer ||
+        oldWidget.enabled != widget.enabled ||
+        oldWidget.overrideProvider != widget.overrideProvider) {
       _syncPalette(Theme.of(context).brightness);
     }
   }
 
   Future<void> _syncPalette(Brightness brightness) async {
-    if (!widget.enabled) return;
-    final cached = CoverAmbientPalette.getCached('${brightness.name}::${widget.imageUrl.trim()}');
+    final epoch = ++_requestEpoch;
+    final cleanUrl = widget.imageUrl.trim();
+    if (!widget.enabled || (cleanUrl.isEmpty && widget.overrideProvider == null)) {
+      if (mounted && _extracted != null) setState(() => _extracted = null);
+      return;
+    }
+    final cached = CoverAmbientPalette.getCached('${brightness.name}::$cleanUrl');
     if (cached != null) {
-      if (mounted) setState(() => _extracted = cached);
+      if (mounted && epoch == _requestEpoch) setState(() => _extracted = cached);
       return;
     }
     final resolved = await CoverAmbientPalette.resolveAccent(
@@ -117,7 +139,7 @@ class _CoverAmbientGlowState extends State<CoverAmbientGlow> {
       fallbackReferer: widget.fallbackReferer,
       overrideProvider: widget.overrideProvider,
     );
-    if (mounted && resolved != null) {
+    if (mounted && epoch == _requestEpoch) {
       setState(() => _extracted = resolved);
     }
   }

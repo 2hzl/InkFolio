@@ -1,6 +1,7 @@
 import 'dart:convert';
 import '../catvod/catvod_ios_jsc_polyfills.dart';
 import '../sandbox/hiker_dom_bridge.dart';
+import 'drpy_declarative_runtime_script.dart';
 
 /// 自有底座（QuickJS / JavaScriptCore）`drpy2` / FongMi JS 源轻量兼容薄壳（零 WebView、零内置业务规则）
 ///
@@ -23,7 +24,16 @@ class DrpyShimScript {
     if (out.startsWith('\uFEFF')) out = out.substring(1);
     out = out.replaceFirstMapped(_exportDefaultRe, (m) => '${m.group(1)}module.exports = ');
     out = out.replaceAllMapped(_exportNamedConstRe, (m) => '${m.group(1)}${m.group(2)} ${m.group(3)} = exports.${m.group(3)} =');
-    out = out.replaceAllMapped(_exportNamedFnRe, (m) => '${m.group(1)}${m.group(2) ?? ''}function ${m.group(3)}(');
+    final exportedFns = <String>[];
+    out = out.replaceAllMapped(_exportNamedFnRe, (m) {
+      final name = m.group(3);
+      if (name != null && name.isNotEmpty) exportedFns.add(name);
+      return '${m.group(1)}${m.group(2) ?? ''}function $name(';
+    });
+    if (exportedFns.isNotEmpty) {
+      final bindings = exportedFns.map((n) => 'if (typeof $n === "function") exports.$n = $n;').join(' ');
+      out = '$out\n$bindings\n';
+    }
     return out;
   }
 
@@ -38,9 +48,6 @@ class DrpyShimScript {
     final safeProxy = jsonEncode(proxyBaseUrl);
     final safeInitExt = jsonEncode(initExt);
     final transpiled = transpileModuleSyntax(sourceCode);
-    final isDeclarativeVarRule =
-        RegExp(r'(^|\n)\s*(var|let|const)\s+rule\s*=\s*\{').hasMatch(transpiled) &&
-            !RegExp(r'\b(export\s+default|module\.exports|exports\.home)\b').hasMatch(sourceCode);
     final domShim = HikerDomBridge.getJsDomShim();
 
     return '''
@@ -153,13 +160,14 @@ ${CatVodIosJscPolyfills.script}
   global.__drpyBoot = function (factory) {
     var module = { exports: {} };
     var exports = module.exports;
-    factory(module, exports);
+    var __retRule = factory(module, exports);
     var entry = module.exports && module.exports.default ? module.exports.default : module.exports;
     if (!entry || typeof entry.home !== 'function') {
-      if ($isDeclarativeVarRule) {
-        throw new Error('检测到声明式 drpy2 var rule 配置对象（无 home/category 函数），需配合 drpy2 运行库（api: drpy2.min.js + ext: 本规则）执行');
+      if (typeof global.__drpyLooksDeclarativeRule === 'function' && global.__drpyLooksDeclarativeRule(__retRule)) {
+        entry = global.__drpyBuildDeclarativeEntry(__retRule);
+      } else {
+        throw new Error('非可识别的 drpy2/FongMi JS 源（缺少 home/category/detail/search/play 或有效 var rule 配置对象）');
       }
-      throw new Error('非可识别的 drpy2/FongMi JS 源（缺少 home/category/detail/search/play）');
     }
     global.__drpyEntry = entry;
     return Promise.resolve(typeof entry.init === 'function' ? entry.init($safeInitExt) : undefined)
@@ -228,8 +236,11 @@ $domShim
   global.parseDom = global.pd;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
+${DrpyDeclarativeRuntimeScript.script}
+
 globalThis.__drpyBootPromise = globalThis.__drpyBoot(function (module, exports) {
 $transpiled
+return typeof rule !== 'undefined' ? rule : undefined;
 });
 ''';
   }

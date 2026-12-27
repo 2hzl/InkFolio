@@ -35,6 +35,7 @@ class JsEngineChannelRegistrar {
     required bool Function() isDisposed,
     required HikerRule? Function(String title)? findInstalledRule,
     required Future<void> Function(String key, String? value)? persistVariable,
+    void Function(String key, String? value)? memoryVariableHandler,
     required String Function(String url, Map<String, dynamic> options)? webViewFetch,
     required String Function(Map<String, dynamic> request)? httpFetchSync,
     HikerRawHttpFetchSyncFn? httpFetchRawHandler,
@@ -83,6 +84,7 @@ class JsEngineChannelRegistrar {
       ruleTitle: rule.title,
       isDisposed: isDisposed,
       persistVariable: persistVariable,
+      memoryVariableHandler: memoryVariableHandler,
       onVarChanged: onVarChanged,
     );
 

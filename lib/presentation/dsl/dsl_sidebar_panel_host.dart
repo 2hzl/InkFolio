@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_action_executor.dart';
 import '../../core/dsl/dsl_capability_policy.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/kernel/contribution_models.dart';
+import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/player_slot_bridge.dart';
 import '../../core/together/together_room_service.dart';
 import '../../domain/dsl/deep_page_models.dart';
@@ -46,10 +48,12 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
   Map<String, dynamic> _form = const {};
   Map<String, dynamic> _routeContext = const {};
   String _lastMediaIdentity = '';
+  String _lastContextSig = '';
   CancelToken? _cancelToken;
   bool _loading = true;
   String? _loadError;
   int _loadEpoch = 0;
+  bool _playerSubAttached = false;
 
   @override
   void initState() {
@@ -63,26 +67,53 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
         );
     _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
     _routeContext = _buildRouteContext();
+    _lastContextSig = _encodeContextSig(widget.initialContext);
     _lastMediaIdentity = PlayerSlotBridge.instance.snapshotNotifier.value.mediaIdentityKey;
-    if (widget.subscribePlayerContext) {
-      PlayerSlotBridge.instance.snapshotNotifier.addListener(_onPlayerSnapshotChanged);
-    }
+    HostSlotContextHub.instance.addListener(_onHostContextChanged);
+    _syncPlayerSubscription();
     TogetherRoomService.instance.addListener(_onTogetherChanged);
     _loadPackage();
   }
 
+  void _syncPlayerSubscription() {
+    if (widget.subscribePlayerContext && !_playerSubAttached) {
+      PlayerSlotBridge.instance.snapshotNotifier.addListener(_onPlayerSnapshotChanged);
+      _playerSubAttached = true;
+    } else if (!widget.subscribePlayerContext && _playerSubAttached) {
+      PlayerSlotBridge.instance.snapshotNotifier.removeListener(_onPlayerSnapshotChanged);
+      _playerSubAttached = false;
+    }
+  }
+
+  String _encodeContextSig(Map<String, dynamic> ctx) {
+    try {
+      final filtered = Map<String, dynamic>.from(ctx)..remove('host');
+      return jsonEncode(filtered);
+    } catch (_) {
+      return '${ctx.hashCode}';
+    }
+  }
+
   Map<String, dynamic> _buildRouteContext() {
+    final hostSnap = HostSlotContextHub.instance.buildHostSnapshot();
     final playerMap = widget.subscribePlayerContext
         ? PlayerSlotBridge.instance.snapshotNotifier.value.toJson()
         : const <String, dynamic>{};
     final merged = <String, dynamic>{
       ...widget.initialContext,
       ...playerMap,
+      'host': hostSnap,
     };
     return <String, dynamic>{
       ...merged,
+      'slotData': Map<String, dynamic>.unmodifiable(widget.initialContext),
       'hostContext': Map<String, dynamic>.unmodifiable(merged),
     };
+  }
+
+  void _onHostContextChanged() {
+    if (!mounted) return;
+    setState(() => _routeContext = _buildRouteContext());
   }
 
   void _onPlayerSnapshotChanged() {
@@ -101,17 +132,45 @@ class _DslSidebarPanelHostState extends State<DslSidebarPanelHost> {
   @override
   void didUpdateWidget(covariant DslSidebarPanelHost oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.subscribePlayerContext != widget.subscribePlayerContext) {
+      _syncPlayerSubscription();
+    }
     if (oldWidget.slot.uniqueKey != widget.slot.uniqueKey ||
         oldWidget.slot.entryPage != widget.slot.entryPage) {
+      _lastContextSig = _encodeContextSig(widget.initialContext);
+      _routeContext = _buildRouteContext();
       _loadPackage();
+      return;
+    }
+    final nextSig = _encodeContextSig(widget.initialContext);
+    if (nextSig != _lastContextSig) {
+      _lastContextSig = nextSig;
+      setState(() => _routeContext = _buildRouteContext());
+      final pkg = _pkg;
+      if (pkg == null) return;
+      final epoch = ++_loadEpoch;
+      _cancelToken?.cancel();
+      _cancelToken = CancelToken();
+      final pageDef = pkg.mobilePages[_pageKey];
+      if (pageDef != null && pageDef.onLoad.isNotEmpty) {
+        _runActions(pageDef.onLoad, epoch: epoch).whenComplete(() {
+          if (mounted && epoch == _loadEpoch && _loading) {
+            setState(() => _loading = false);
+          }
+        });
+      } else if (_loading) {
+        setState(() => _loading = false);
+      }
     }
   }
 
   @override
   void dispose() {
     _cancelToken?.cancel();
-    if (widget.subscribePlayerContext) {
+    HostSlotContextHub.instance.removeListener(_onHostContextChanged);
+    if (_playerSubAttached) {
       PlayerSlotBridge.instance.snapshotNotifier.removeListener(_onPlayerSnapshotChanged);
+      _playerSubAttached = false;
     }
     TogetherRoomService.instance.removeListener(_onTogetherChanged);
     super.dispose();

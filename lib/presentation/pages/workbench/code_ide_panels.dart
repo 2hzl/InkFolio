@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import '../../../core/workbench/code_environment_config.dart';
 import '../../../core/workbench/code_language.dart';
 import '../../../core/workbench/code_sandbox_runner.dart';
+import '../../../core/workbench/workbench_workspace_store.dart';
 import '../../components/tv_focusable_card.dart';
+
+export 'code_project_sidebar.dart';
 
 /// IDEA New UI 颜色常量表（保证外部无论深浅色主题，工作台始终呈现高对比度 Darcula 视觉层级）
 class IdeaPalette {
@@ -26,159 +29,20 @@ class IdeaPalette {
         CodeLanguage.python => ('PY', const Color(0xFF3776AB)),
         CodeLanguage.go => ('GO', const Color(0xFF00ADD8)),
         CodeLanguage.java => ('J', const Color(0xFFED8B00)),
+        CodeLanguage.json => ('JN', const Color(0xFF4EC9B0)),
+        CodeLanguage.markdown => ('MD', const Color(0xFF79C0FF)),
       };
 }
 
-/// IDEA 左侧 Project 工程文件树面板
-class IdeaProjectSidebar extends StatelessWidget {
-  final CodeLanguage selectedLang;
-  final Map<CodeLanguage, ToolchainProbeResult> probes;
-  final ValueChanged<CodeLanguage> onSelectLanguage;
-
-  const IdeaProjectSidebar({
-    super.key,
-    required this.selectedLang,
-    required this.probes,
-    required this.onSelectLanguage,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 210,
-      decoration: const BoxDecoration(
-        color: IdeaPalette.panelBg,
-        border: Border(right: BorderSide(color: IdeaPalette.border, width: 1)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: IdeaPalette.divider, width: 1)),
-            ),
-            child: const Row(
-              children: [
-                Text('Project', style: TextStyle(color: IdeaPalette.textPrimary, fontSize: 12, fontWeight: FontWeight.w700)),
-                Spacer(),
-                Icon(Icons.folder_open_rounded, size: 14, color: IdeaPalette.textMuted),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-              children: [
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  child: Row(
-                    children: [
-                      Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: IdeaPalette.textMuted),
-                      SizedBox(width: 2),
-                      Icon(Icons.folder_rounded, size: 14, color: Color(0xFF8C8F96)),
-                      SizedBox(width: 5),
-                      Expanded(
-                        child: Text(
-                          'deepcloud-sandbox',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: IdeaPalette.textPrimary, fontSize: 12, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Padding(
-                  padding: EdgeInsets.only(left: 16, right: 6, top: 2, bottom: 4),
-                  child: Row(
-                    children: [
-                      Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: IdeaPalette.textMuted),
-                      SizedBox(width: 2),
-                      Icon(Icons.folder_rounded, size: 14, color: Color(0xFF59A869)),
-                      SizedBox(width: 5),
-                      Text('src', style: TextStyle(color: IdeaPalette.textPrimary, fontSize: 12)),
-                    ],
-                  ),
-                ),
-                for (final lang in CodeLanguage.values) _buildFileNode(lang),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFileNode(CodeLanguage lang) {
-    final active = lang == selectedLang;
-    final (badge, color) = IdeaPalette.langBadge(lang);
-    final probe = probes[lang];
-    final ready = probe?.availableLocally ?? lang.hasEmbeddedMobileRuntime;
-
-    return Padding(
-      padding: const EdgeInsets.only(left: 24, bottom: 2),
-      child: TvFocusable(
-        borderRadius: BorderRadius.circular(6),
-        showFocusBorder: false,
-        scaleMultiplier: 1.0,
-        onTap: () => onSelectLanguage(lang),
-        builder: (_, isFocused) => Container(
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            color: active
-                ? IdeaPalette.selectedRow
-                : (isFocused ? Colors.white.withOpacity(0.08) : Colors.transparent),
-            borderRadius: BorderRadius.circular(6),
-            border: isFocused ? Border.all(color: IdeaPalette.accentBlue, width: 1.2) : null,
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 18,
-                height: 15,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: color.withOpacity(0.18),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-                child: Text(badge, style: TextStyle(color: color, fontSize: 8.5, fontWeight: FontWeight.w900)),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  lang.fileName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: active ? Colors.white : IdeaPalette.textPrimary,
-                    fontSize: 12,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                ),
-              ),
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: ready ? IdeaPalette.runGreen : IdeaPalette.warnAmber.withOpacity(0.65),
-                  shape: BoxShape.circle,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// IDEA 编辑器顶部文件 Tab 标签栏与面包屑路径导航条
+/// IDEA 编辑器顶部多文件 Tab 标签栏与面包屑路径导航条
 class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
-  final CodeLanguage selectedLang;
-  final ValueChanged<CodeLanguage> onSelectLanguage;
+  final List<WorkbenchFile> openFiles;
+  final WorkbenchFile activeFile;
+  final ValueChanged<String> onSelectFile;
+  final ValueChanged<String>? onCloseFile;
+  final VoidCallback? onCreateFile;
+  final VoidCallback? onSaveLocalFile;
+  final VoidCallback? onExportLocalFile;
   final VoidCallback onResetTemplate;
   final UndoHistoryController? undoController;
   final bool findBarVisible;
@@ -188,8 +52,13 @@ class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
 
   const IdeaEditorTabAndBreadcrumb({
     super.key,
-    required this.selectedLang,
-    required this.onSelectLanguage,
+    required this.openFiles,
+    required this.activeFile,
+    required this.onSelectFile,
+    this.onCloseFile,
+    this.onCreateFile,
+    this.onSaveLocalFile,
+    this.onExportLocalFile,
     required this.onResetTemplate,
     this.undoController,
     this.findBarVisible = false,
@@ -200,6 +69,7 @@ class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final canClose = openFiles.length > 1 && onCloseFile != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -215,25 +85,38 @@ class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   children: [
-                    for (final lang in CodeLanguage.values) _buildTab(lang),
+                    for (final file in openFiles) _buildTab(file, canClose: canClose),
                   ],
                 ),
               ),
-              TvFocusable(
-                borderRadius: BorderRadius.circular(6),
-                onTap: onResetTemplate,
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.restart_alt_rounded, size: 14, color: IdeaPalette.textMuted),
-                      SizedBox(width: 4),
-                      Text('重置模板', style: TextStyle(color: IdeaPalette.textMuted, fontSize: 11.5)),
-                    ],
+              if (onCreateFile != null)
+                Tooltip(
+                  message: '新建标签文件',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(5),
+                    onTap: onCreateFile,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                      child: Icon(Icons.add_rounded, size: 16, color: IdeaPalette.textMuted),
+                    ),
                   ),
                 ),
-              ),
+              if (activeFile.isBuiltIn)
+                TvFocusable(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: onResetTemplate,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.restart_alt_rounded, size: 14, color: IdeaPalette.textMuted),
+                        SizedBox(width: 4),
+                        Text('重置模板', style: TextStyle(color: IdeaPalette.textMuted, fontSize: 11.5)),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -253,9 +136,9 @@ class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
                     children: [
                       const Text('deepcloud-sandbox', style: TextStyle(color: IdeaPalette.textMuted, fontSize: 11)),
                       const Icon(Icons.chevron_right_rounded, size: 14, color: IdeaPalette.textMuted),
-                      const Text('src', style: TextStyle(color: IdeaPalette.textMuted, fontSize: 11)),
+                      Text(activeFile.folder, style: const TextStyle(color: IdeaPalette.textMuted, fontSize: 11)),
                       const Icon(Icons.chevron_right_rounded, size: 14, color: IdeaPalette.textMuted),
-                      Text(selectedLang.fileName, style: const TextStyle(color: IdeaPalette.textPrimary, fontSize: 11)),
+                      Text(activeFile.name, style: const TextStyle(color: IdeaPalette.textPrimary, fontSize: 11)),
                     ],
                   ),
                 ),
@@ -281,6 +164,18 @@ class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
                       ),
                     ],
                   ),
+                ),
+              if (onSaveLocalFile != null)
+                _BreadcrumbAction(
+                  icon: Icons.save_outlined,
+                  tooltip: '保存当前文件',
+                  onTap: onSaveLocalFile!,
+                ),
+              if (onExportLocalFile != null)
+                _BreadcrumbAction(
+                  icon: Icons.download_rounded,
+                  tooltip: '导出到本地磁盘',
+                  onTap: onExportLocalFile!,
                 ),
               if (onToggleFindBar != null)
                 _BreadcrumbAction(
@@ -308,15 +203,15 @@ class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
     );
   }
 
-  Widget _buildTab(CodeLanguage lang) {
-    final active = lang == selectedLang;
-    final (badge, color) = IdeaPalette.langBadge(lang);
+  Widget _buildTab(WorkbenchFile file, {required bool canClose}) {
+    final active = file.id == activeFile.id;
+    final (badge, color) = IdeaPalette.langBadge(file.language);
     return TvFocusable(
       showFocusBorder: false,
       scaleMultiplier: 1.0,
-      onTap: () => onSelectLanguage(lang),
+      onTap: () => onSelectFile(file.id),
       builder: (_, isFocused) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.only(left: 10, right: 6),
         decoration: BoxDecoration(
           color: active ? IdeaPalette.frameBg : (isFocused ? Colors.white.withOpacity(0.06) : Colors.transparent),
           border: Border(
@@ -331,15 +226,31 @@ class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(badge, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w900)),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             Text(
-              lang.fileName,
+              file.name,
               style: TextStyle(
                 color: active ? IdeaPalette.textPrimary : IdeaPalette.textMuted,
                 fontSize: 12,
                 fontWeight: active ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
+            if (file.dirty) ...[
+              const SizedBox(width: 4),
+              const Text('•', style: TextStyle(color: IdeaPalette.accentBlue, fontSize: 14, height: 0.9)),
+            ],
+            if (canClose) ...[
+              const SizedBox(width: 3),
+              InkWell(
+                borderRadius: BorderRadius.circular(3),
+                onTap: () => onCloseFile?.call(file.id),
+                child: const Padding(
+                  padding: EdgeInsets.all(2),
+                  child: Icon(Icons.close_rounded, size: 12.5, color: IdeaPalette.textMuted),
+                ),
+              ),
+            ] else
+              const SizedBox(width: 6),
           ],
         ),
       ),

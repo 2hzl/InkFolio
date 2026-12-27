@@ -94,7 +94,7 @@ void main() {
     expect(find.byType(HikerSidebarCheckinBar), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_invite')), findsNothing);
     expect(find.byKey(const ValueKey('sidebar_nav_apps')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sidebar_nav_share')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_nav_share')), findsNothing);
 
     CloudAuthService.instance.setSessionForTesting(
       token: 'tok',
@@ -109,6 +109,7 @@ void main() {
 
     expect(find.byType(HikerSidebarProfileEntry), findsOneWidget);
     expect(find.byType(HikerSidebarCheckinBar), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_nav_share')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar_nav_invite')), findsNothing);
   });
 

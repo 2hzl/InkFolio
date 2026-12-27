@@ -129,14 +129,14 @@ class SandboxStorageScript {
         return normalizeStorage0Value(defaultVal !== undefined ? defaultVal : '', defaultVal);
       }
 
-      function putMyVar(key, val) {
+      function _writeStorageVar(key, val, persist) {
         var fullKey = _scopedVarKey(key);
         var valStr = _toStorageJsonStr(val);
         global.__varCache = global.__varCache || {};
         global.__varCache[fullKey] = valStr;
 
         if (valStr.length <= 16384) {
-          sendMessage('__native_putMyVar', JSON.stringify({ key: fullKey, value: valStr }));
+          sendMessage('__native_putMyVar', JSON.stringify({ key: fullKey, value: valStr, persist: persist }));
         } else {
           var chunkSize = 8192;
           var total = Math.ceil(valStr.length / chunkSize);
@@ -145,24 +145,28 @@ class SandboxStorageScript {
               key: fullKey,
               index: i,
               total: total,
-              data: valStr.substr(i * chunkSize, chunkSize)
+              data: valStr.substr(i * chunkSize, chunkSize),
+              persist: persist
             }));
           }
         }
       }
 
-      function clearMyVar(key) {
+      function _clearStorageVar(key, persist) {
         var fullKey = _scopedVarKey(key);
         if (global.__varCache) {
           delete global.__varCache[fullKey];
           delete global.__varCache[key];
         }
-        sendMessage('__native_clearMyVar', JSON.stringify({ key: fullKey }));
+        sendMessage('__native_clearMyVar', JSON.stringify({ key: fullKey, persist: persist }));
       }
 
+      function putMyVar(key, val) { _writeStorageVar(key, val, false); }
+      function clearMyVar(key) { _clearStorageVar(key, false); }
+
       function getItem(key, defaultVal) { return getMyVar(key, defaultVal); }
-      function setItem(key, val) { putMyVar(key, val); }
-      function clearItem(key) { clearMyVar(key); }
+      function setItem(key, val) { _writeStorageVar(key, val, true); }
+      function clearItem(key) { _clearStorageVar(key, true); }
       function _hasStorageItem(key) {
         var fullKey = _scopedVarKey(key);
         if (!global.__varCache) return false;

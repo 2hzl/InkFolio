@@ -183,9 +183,13 @@ void main() {
 
   group('PlayerTvSyncHelper TV 端音画同步策略', () {
     test('TV 端启用首帧稳态预缓冲、mediacodec-copy 与紧步长同步，并支持 audio-delay 微调', () {
-      final nonTvStream = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: false);
+      final nonTvStream = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: false, isWindows: false);
       expect(nonTvStream['cache-pause-initial'], 'no');
       expect(nonTvStream['hwdec'], 'auto-safe');
+      expect(nonTvStream['hdr-compute-peak'], 'no');
+
+      final winStream = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: false, isWindows: true);
+      expect(winStream['hwdec'], 'd3d11va,d3d11va-copy,auto-safe');
 
       final tvStream = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: true);
       expect(tvStream['cache-pause-initial'], 'yes');
@@ -203,6 +207,16 @@ void main() {
       final phoneAv = PlayerTvSyncHelper.buildAvSyncProperties(isTv: false, rate: 1.0);
       expect(phoneAv['framedrop'], 'decoder+vo');
       expect(phoneAv['speed'], '1.00');
+
+      expect(PlayerTvSyncHelper.resolveEffectiveHwdec(isTv: false, preferredMode: 'd3d11va'), 'd3d11va');
+      expect(PlayerTvSyncHelper.resolveEffectiveHwdec(isTv: false, preferredMode: 'd3d11va-copy'), 'd3d11va-copy');
+      expect(PlayerTvSyncHelper.resolveEffectiveHwdec(isTv: false, preferredMode: 'videotoolbox'), 'videotoolbox');
+      expect(PlayerTvSyncHelper.resolveSoftwareDecodeThreads(isMobile: false, cpuCountOverride: 16), '0');
+      expect(PlayerTvSyncHelper.resolveSoftwareDecodeThreads(isMobile: true, cpuCountOverride: 4), '4');
+      expect(PlayerTvSyncHelper.resolveSoftwareDecodeThreads(isMobile: true, cpuCountOverride: 8), '6');
+      expect(PlayerTvSyncHelper.buildHwdecOptions(isTv: false, isWindows: true, isApple: false).map((e) => e.mode), contains('d3d11va'));
+      expect(PlayerTvSyncHelper.buildHwdecOptions(isTv: false, isWindows: false, isApple: true).map((e) => e.mode), contains('videotoolbox'));
+      expect(PlayerTvSyncHelper.buildHwdecOptions(isTv: false, isWindows: false, isApple: false).map((e) => e.mode), contains('mediacodec'));
     });
   });
 }

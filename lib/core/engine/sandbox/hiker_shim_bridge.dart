@@ -147,7 +147,7 @@ class HikerShimBridge {
               if (!src) return;
               for (var k in src) {
                 if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
-                if (force || typeof callableDollar[k] === 'undefined' || k === 'type' || k === 'dateFormat' || k === 'formatDate' || k === 'extend') {
+                if (force || typeof callableDollar[k] === 'undefined' || k === 'type' || k === 'dateFormat' || k === 'formatDate' || k === 'extend' || k === 'require') {
                   callableDollar[k] = src[k];
                 }
               }
@@ -234,7 +234,8 @@ class HikerShimBridge {
           global.storage0 = storage0;
           global.storage = storage0;
 
-          global.getCryptoJS = function() { return "(typeof globalThis!=='undefined'&&globalThis.CryptoJS?globalThis.CryptoJS:(typeof global!=='undefined'?global.CryptoJS:undefined))"; };
+          // 兼容 eval(getCryptoJS())（非字符串原样返回对象）与 var CryptoJS = getCryptoJS() 两种写法
+          global.getCryptoJS = function() { return (typeof globalThis!=='undefined'&&globalThis.CryptoJS) ? globalThis.CryptoJS : (typeof global!=='undefined'?global.CryptoJS:undefined); };
           window.getCryptoJS = global.getCryptoJS;
           if (typeof CryptoJS !== 'undefined') {
             global.CryptoJS = CryptoJS;

@@ -85,17 +85,23 @@ class HikerStorageBridge {
     return defaultVal;
   }
 
-  /// 写入变量并同步持久化
+  /// 写入变量（`persist == false` 时仅写入会话内存缓存，对齐海阔 `putMyVar` 语义）
   static void putMyVar({
     required String key,
     required String value,
     String? ruleTitle,
+    bool persist = true,
     Future<void> Function(String, String?)? persistVariable,
+    void Function(String, String?)? memoryVariableHandler,
     void Function(String, String)? onVarChanged,
   }) {
     updateVarMemoryCache(key, value, ruleTitle);
     onVarChanged?.call(key, value);
     final addedSub = _recordSubRulePrefix(key, ruleTitle);
+    if (!persist) {
+      memoryVariableHandler?.call(key, value);
+      return;
+    }
     if (persistVariable != null) {
       unawaited(persistVariable(key, value));
       if (addedSub && ruleTitle != null && ruleTitle.trim().isNotEmpty) {
@@ -130,13 +136,19 @@ class HikerStorageBridge {
     }
   }
 
-  /// 清除变量
+  /// 清除变量（`persist == false` 时仅清理会话内存缓存）
   static void clearMyVar({
     required String key,
     String? ruleTitle,
+    bool persist = true,
     Future<void> Function(String, String?)? persistVariable,
+    void Function(String, String?)? memoryVariableHandler,
   }) {
     clearVarMemoryCache(key, ruleTitle);
+    if (!persist) {
+      memoryVariableHandler?.call(key, null);
+      return;
+    }
     if (persistVariable != null) {
       unawaited(persistVariable(key, null));
     } else {
@@ -260,6 +272,7 @@ class HikerStorageBridge {
     required String ruleTitle,
     bool Function()? isDisposed,
     Future<void> Function(String, String?)? persistVariable,
+    void Function(String, String?)? memoryVariableHandler,
     void Function(String, String)? onVarChanged,
   }) {
     final Map<String, List<String?>> chunkBuffers = {};
@@ -275,7 +288,9 @@ class HikerStorageBridge {
             key: k,
             value: v,
             ruleTitle: ruleTitle,
+            persist: map['persist'] != false,
             persistVariable: persistVariable,
+            memoryVariableHandler: memoryVariableHandler,
             onVarChanged: onVarChanged,
           );
         }
@@ -305,7 +320,9 @@ class HikerStorageBridge {
               key: k,
               value: fullVal,
               ruleTitle: ruleTitle,
+              persist: map['persist'] != false,
               persistVariable: persistVariable,
+              memoryVariableHandler: memoryVariableHandler,
               onVarChanged: onVarChanged,
             );
           }
@@ -323,7 +340,9 @@ class HikerStorageBridge {
           clearMyVar(
             key: k,
             ruleTitle: ruleTitle,
+            persist: map['persist'] != false,
             persistVariable: persistVariable,
+            memoryVariableHandler: memoryVariableHandler,
           );
         }
       }

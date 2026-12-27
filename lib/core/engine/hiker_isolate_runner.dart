@@ -10,6 +10,7 @@ import 'bridge/engine_filesystem_bridge.dart';
 import 'hiker_debug_console.dart';
 import 'hiker_network_bridge.dart';
 import 'hiker_runner_engine_probe.dart';
+import 'sandbox/hiker_storage_bridge.dart';
 import 'hiker_ui_actions.dart';
 import 'hiker_x5_event_bus.dart';
 import 'isolate/isolate_assets_and_storage.dart';
@@ -382,6 +383,14 @@ class HikerIsolateRunner {
         if (!ephemeralStorage) {
           _slot?.recordWorkerVariableMutation(key, value);
           _writes = IsolateAssetsAndStorage.enqueueVarWrite(key, value, rule.title);
+        }
+        if (value != null) { onVarChanged?.call(key, value); } else { onVarRemoved?.call(key); }
+      case 'variable_mem':
+        final (key, value) = payload as (String, String?);
+        if (!ephemeralStorage) {
+          _slot?.recordWorkerVariableMutation(key, value);
+          if (value == null) { HikerStorageBridge.clearVarMemoryCache(key, rule.title); } else { HikerStorageBridge.updateVarMemoryCache(key, value, rule.title); }
+          IsolateAssetsAndStorage.variableWriteRevision++;
         }
         if (value != null) { onVarChanged?.call(key, value); } else { onVarRemoved?.call(key); }
       case 'rule_config':

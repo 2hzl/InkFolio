@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
+import '../../core/kernel/slot_shortcut_codec.dart';
 import '../../core/together/together_room_service.dart';
 import 'kernel_slot_action_runner.dart';
+import 'slot_icon_view.dart';
 
 enum KernelSlotBarLayout { inline, listTile }
 
@@ -34,37 +36,7 @@ class KernelSlotBar extends StatelessWidget {
     this.itemBuilder,
   });
 
-  static IconData resolveSlotIcon(String? name) {
-    switch (name) {
-      case 'file-text':
-      case 'description':
-        return Icons.description_outlined;
-      case 'sparkles':
-      case 'auto_awesome':
-        return Icons.auto_awesome_outlined;
-      case 'subtitles':
-        return Icons.subtitles_outlined;
-      case 'tune':
-        return Icons.tune_rounded;
-      case 'play':
-        return Icons.play_arrow_rounded;
-      case 'groups':
-      case 'group':
-      case 'cast':
-      case 'together':
-        return Icons.groups_2_outlined;
-      case 'live_tv':
-      case 'tv':
-        return Icons.live_tv_rounded;
-      case 'headphones':
-      case 'headset':
-        return Icons.headphones_rounded;
-      case 'public':
-        return Icons.public_rounded;
-      default:
-        return Icons.extension_outlined;
-    }
-  }
+  static IconData resolveSlotIcon(String? name) => resolveExtendedSlotIcon(name);
 
   static String resolveLabel(String rawLabel, Map<String, dynamic> ctx) {
     if (!rawLabel.contains(r'${')) return rawLabel;
@@ -102,7 +74,7 @@ class KernelSlotBar extends StatelessWidget {
                 itemBuilder!(
                   context,
                   item,
-                  resolveSlotIcon(item.icon),
+                  resolveSlotIcon(registry.extensions.effectiveIconOf(item)),
                   () => invoke(item),
                 ),
             ],
@@ -116,15 +88,30 @@ class KernelSlotBar extends StatelessWidget {
                 Builder(
                   builder: (_) {
                     final label = resolveLabel(item.label, mergedCtx);
+                    final effIcon = registry.extensions.effectiveIconOf(item);
+                    final sc = registry.extensions.effectiveShortcutOf(
+                      item.uniqueKey,
+                      authorDefault: item.shortcut,
+                    );
                     return ListTile(
                       key: ValueKey('kernel_slot_${item.uniqueKey}'),
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(resolveSlotIcon(item.icon)),
+                      leading: SlotIconView(icon: effIcon, size: 20),
                       title: Text(
                         label.isNotEmpty ? label : item.id,
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                       ),
-                      trailing: const Icon(Icons.chevron_right, size: 20),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (sc != null)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: Text(sc, style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor)),
+                            ),
+                          const Icon(Icons.chevron_right, size: 20),
+                        ],
+                      ),
                       onTap: () => invoke(item),
                     );
                   },
@@ -139,24 +126,36 @@ class KernelSlotBar extends StatelessWidget {
               Builder(
                 builder: (_) {
                   final label = resolveLabel(item.label, mergedCtx);
+                  final effIcon = registry.extensions.effectiveIconOf(item);
+                  final sc = registry.extensions.effectiveShortcutOf(
+                    item.uniqueKey,
+                    authorDefault: item.shortcut,
+                  );
+                  final tip = SlotShortcutCodec.formatWithShortcut(
+                    label.isNotEmpty ? label : item.id,
+                    sc,
+                  );
                   return (!compactIconOnly && label.isNotEmpty)
-                      ? TextButton.icon(
-                          key: ValueKey('kernel_slot_${item.uniqueKey}'),
-                          style: TextButton.styleFrom(
-                            foregroundColor: color,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            visualDensity: VisualDensity.compact,
+                      ? Tooltip(
+                          message: sc != null ? tip : '',
+                          child: TextButton.icon(
+                            key: ValueKey('kernel_slot_${item.uniqueKey}'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: color,
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            icon: SlotIconView(icon: effIcon, size: 16, color: color),
+                            label: Text(label, style: const TextStyle(fontSize: 12)),
+                            onPressed: () => invoke(item),
                           ),
-                          icon: Icon(resolveSlotIcon(item.icon), size: 16),
-                          label: Text(label, style: const TextStyle(fontSize: 12)),
-                          onPressed: () => invoke(item),
                         )
                       : IconButton(
                           key: ValueKey('kernel_slot_${item.uniqueKey}'),
-                          icon: Icon(resolveSlotIcon(item.icon), color: color, size: 20),
+                          icon: SlotIconView(icon: effIcon, color: color, size: 20),
                           padding: const EdgeInsets.all(4),
                           constraints: const BoxConstraints(),
-                          tooltip: label.isNotEmpty ? label : item.id,
+                          tooltip: tip,
                           onPressed: () => invoke(item),
                         );
                 },

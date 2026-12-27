@@ -10,6 +10,7 @@ enum CustomSlotDomainKey {
   sidebar('sidebar', '侧边栏'),
   videoPlayer('videoPlayer', '视频播放器'),
   audioPlayer('audioPlayer', '音频播放器'),
+  browser('browser', '浏览器'),
   mediaPipeline('mediaPipeline', '媒体管线');
 
   final String key;
@@ -113,6 +114,7 @@ class UserCustomSlotStore extends ChangeNotifier {
 
   final List<CustomSlotDefinition> _slots = [];
   bool _loaded = false;
+  Future<void>? _loadFuture;
 
   List<CustomSlotDefinition> get slots => List.unmodifiable(_slots);
 
@@ -127,9 +129,12 @@ class UserCustomSlotStore extends ChangeNotifier {
     return null;
   }
 
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
+  Future<void> ensureLoaded() {
+    if (_loaded) return Future<void>.value();
+    return _loadFuture ??= _loadInternal();
+  }
+
+  Future<void> _loadInternal() async {
     try {
       final raw = await AppDatabase.instance.getVar(storageKey);
       if (raw != null && raw.trim().isNotEmpty) {
@@ -146,13 +151,18 @@ class UserCustomSlotStore extends ChangeNotifier {
                     d.label.isNotEmpty));
         }
       }
-    } catch (_) {}
+      _loaded = true;
+    } catch (_) {
+      _loaded = true;
+    } finally {
+      _loadFuture = null;
+    }
     _syncToKernel();
   }
 
   void _syncToKernel() {
     ContributionRegistry.instance.extensions.setCustomSlotNames(
-      _slots.where((s) => s.enabled).map((s) => s.id),
+      _slots.map((s) => s.id),
     );
     ContributionRegistry.instance.notifyContributionChanged();
   }
@@ -213,9 +223,20 @@ class UserCustomSlotStore extends ChangeNotifier {
   }
 
   @visibleForTesting
+  void seedForTest(Iterable<CustomSlotDefinition> items) {
+    _slots
+      ..clear()
+      ..addAll(items);
+    _loaded = true;
+    _loadFuture = null;
+    _syncToKernel();
+  }
+
+  @visibleForTesting
   void resetForTest() {
     _slots.clear();
     _loaded = false;
+    _loadFuture = null;
     _syncToKernel();
   }
 }

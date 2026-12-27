@@ -136,82 +136,66 @@ extension _HikerSidebarRuleNavigation on _HikerAccordionSidebarState {
       _buildNavEntries(
     int totalApps, {
     required int capabilityCount,
-    required bool offlineOnly,
+    required SidebarVisibilityState visibility,
   }) {
     return [
       (
         id: SidebarNavSection.history,
-        label: '最近浏览',
+        label: '最近',
         icon: Icons.history_rounded,
-        badge: null
-      ),
-      (
-        id: SidebarNavSection.apps,
-        label: '我的程序',
-        icon: Icons.apps_rounded,
-        badge: '$totalApps'
-      ),
-      (
-        id: SidebarNavSection.sources,
-        label: '源管理',
-        icon: Icons.dns_outlined,
-        badge: null
-      ),
-      (
-        id: SidebarNavSection.downloads,
-        label: '离线缓存',
-        icon: Icons.download_for_offline_outlined,
-        badge: null
-      ),
-      (
-        id: SidebarNavSection.capabilities,
-        label: '能力底座',
-        icon: Icons.extension_outlined,
-        badge: capabilityCount > 0 ? '$capabilityCount' : null,
-      ),
-      (
-        id: SidebarNavSection.slots,
-        label: '插槽管理',
-        icon: Icons.widgets_outlined,
         badge: null,
       ),
       (
-        id: SidebarNavSection.share,
-        label: '规则分享',
-        icon: Icons.share_outlined,
-        badge: null
+        id: SidebarNavSection.apps,
+        label: '应用',
+        icon: Icons.apps_rounded,
+        badge: '$totalApps',
       ),
       (
-        id: SidebarNavSection.more,
-        label: '工具管理',
-        icon: Icons.handyman_outlined,
-        badge: null
+        id: SidebarNavSection.downloads,
+        label: '缓存',
+        icon: Icons.download_for_offline_outlined,
+        badge: null,
       ),
-      (
-        id: SidebarNavSection.guide,
-        label: '教程引导',
-        icon: Icons.ondemand_video_outlined,
-        badge: null
-      ),
+      if (visibility.showShareEntry)
+        (
+          id: SidebarNavSection.share,
+          label: '广场',
+          icon: Icons.explore_outlined,
+          badge: null,
+        ),
+      if (visibility.showDeveloperSection) ...[
+        (
+          id: SidebarNavSection.capabilities,
+          label: '能力底座',
+          icon: Icons.extension_outlined,
+          badge: capabilityCount > 0 ? '$capabilityCount' : null,
+        ),
+        (
+          id: SidebarNavSection.sources,
+          label: '源管理',
+          icon: Icons.dns_outlined,
+          badge: null,
+        ),
+        (
+          id: SidebarNavSection.slots,
+          label: '插槽台',
+          icon: Icons.widgets_outlined,
+          badge: null,
+        ),
+        (
+          id: SidebarNavSection.more,
+          label: '工作台',
+          icon: Icons.handyman_outlined,
+          badge: null,
+        ),
+      ],
       (
         id: SidebarNavSection.feedback,
         label: '问题反馈',
         icon: Icons.feedback_outlined,
-        badge: null
+        badge: null,
       ),
-      (
-        id: SidebarNavSection.sponsor,
-        label: '赞赏作者',
-        icon: Icons.volunteer_activism_outlined,
-        badge: null
-      ),
-      if (widget.onOpenSettings != null)
-        (
-          id: SidebarNavSection.settings,
-          label: '系统设置',
-          icon: Icons.settings_outlined,
-          badge: null
-        ),
     ];
   }
 }

@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import '../../core/kernel/contribution_models.dart';
 import '../../core/kernel/contribution_registry.dart';
+import '../../core/kernel/custom_slot_models.dart';
+import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/slot_mount_models.dart';
-import 'kernel_slot_bar.dart';
+import '../../core/kernel/slot_shortcut_codec.dart';
+import 'domain_custom_slots_host.dart';
+import 'kernel_slot_action_runner.dart';
 import 'slot_carrier_host.dart';
+import 'slot_icon_view.dart';
 
 /// 播放器底部预留的 4 个可扩展插槽位置
 const List<String> kPlayerBottomReservedSlots = [
@@ -74,7 +79,13 @@ class PlayerSlotPresentationController extends ChangeNotifier {
     Map<String, dynamic> readOnlyContext = const {},
     bool allowSidePanel = true,
   }) async {
-    final mode = SlotPresentation.fromKey(slot.presentation);
+    var mode = SlotPresentation.fromKey(slot.presentation);
+    if (mode == SlotPresentation.sidePanel && slot.slot.startsWith('custom.')) {
+      final customDef = UserCustomSlotStore.instance.findById(slot.slot);
+      if (customDef != null && customDef.presentation != SlotPresentation.sidePanel) {
+        mode = customDef.presentation;
+      }
+    }
     if (mode == SlotPresentation.danmakuBar) {
       if (_danmakuSlot?.uniqueKey == slot.uniqueKey) {
         closeDanmakuBar();
@@ -93,6 +104,8 @@ class PlayerSlotPresentationController extends ChangeNotifier {
       context,
       slots: [slot],
       readOnlyContext: readOnlyContext,
+      compactFallback: (ctx, slots, rc) =>
+          showModalDialog(ctx, slots.first, readOnlyContext: rc),
     );
   }
 
@@ -140,7 +153,10 @@ class PlayerSlotPresentationController extends ChangeNotifier {
                 padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
                 child: Row(
                   children: [
-                    Icon(KernelSlotBar.resolveSlotIcon(slot.icon), size: 18),
+                    SlotIconView(
+                      icon: ContributionRegistry.instance.extensions.effectiveIconOf(slot),
+                      size: 18,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -161,6 +177,9 @@ class PlayerSlotPresentationController extends ChangeNotifier {
                 child: SlotCarrierHost(
                   descriptor: slot,
                   readOnlyContext: readOnlyContext,
+                  pushSnapshots: HostSlotContextHub.isPlayerDomainSlot(slot.slot),
+                  onActionTriggered: () =>
+                      runKernelSlotActions(dialogCtx, slot, readOnlyContext: readOnlyContext),
                 ),
               ),
             ],
@@ -290,6 +309,9 @@ class _DockedSidePanelBody extends StatelessWidget {
           child: SlotCarrierHost(
             descriptor: active,
             readOnlyContext: ctrl.sideContext,
+            pushSnapshots: HostSlotContextHub.isPlayerDomainSlot(active.slot),
+            onActionTriggered: () =>
+                runKernelSlotActions(context, active, readOnlyContext: ctrl.sideContext),
           ),
         ),
       ],
@@ -328,8 +350,11 @@ class PlayerDanmakuFloatingLayer extends StatelessWidget {
                       padding: const EdgeInsets.fromLTRB(14, 6, 6, 4),
                       child: Row(
                         children: [
-                          Icon(KernelSlotBar.resolveSlotIcon(slot.icon),
-                              size: 16, color: Colors.white70),
+                          SlotIconView(
+                            icon: ContributionRegistry.instance.extensions.effectiveIconOf(slot),
+                            size: 16,
+                            color: Colors.white70,
+                          ),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
@@ -357,6 +382,9 @@ class PlayerDanmakuFloatingLayer extends StatelessWidget {
                         child: SlotCarrierHost(
                           descriptor: slot,
                           readOnlyContext: ctrl.danmakuContext,
+                          pushSnapshots: HostSlotContextHub.isPlayerDomainSlot(slot.slot),
+                          onActionTriggered: () =>
+                              runKernelSlotActions(context, slot, readOnlyContext: ctrl.danmakuContext),
                         ),
                       ),
                     ),
@@ -386,14 +414,29 @@ class PlayerBottomReservedSlotsBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final ctx = <String, dynamic>{'mediaType': mediaType};
     final allowSide = mediaType != 'audio';
+    final listenable = Listenable.merge([
+      ContributionRegistry.instance,
+      UserCustomSlotStore.instance,
+    ]);
     return AnimatedBuilder(
-      animation: ContributionRegistry.instance,
+      animation: listenable,
       builder: (context, _) {
         final ext = ContributionRegistry.instance.extensions;
+        final seen = <String>{};
         final items = <ContributedSlotDescriptor>[];
         for (final slotName in kPlayerBottomReservedSlots) {
           final found = ext.resolveSlot(slotName, evalContext: ctx);
-          if (found.isNotEmpty) items.add(found.first);
+          if (found.isNotEmpty && seen.add(found.first.uniqueKey)) {
+            items.add(found.first);
+          }
+        }
+        if (mediaType == 'audio') {
+          for (final desc in resolveEnabledDomainCustomMounts(
+            CustomSlotDomainKey.audioPlayer,
+            evalContext: ctx,
+          )) {
+            if (seen.add(desc.uniqueKey)) items.add(desc);
+          }
         }
         if (items.isEmpty) return const SizedBox.shrink();
         return Row(
@@ -401,19 +444,36 @@ class PlayerBottomReservedSlotsBar extends StatelessWidget {
           children: [
             for (final desc in items)
               IconButton(
-                key: ValueKey('bottom_slot_${desc.slot}'),
-                icon: Icon(KernelSlotBar.resolveSlotIcon(desc.icon),
-                    color: iconColor, size: 20),
-                tooltip: desc.label.isNotEmpty ? desc.label : desc.providerId,
+                key: ValueKey('bottom_slot_${desc.uniqueKey}'),
+                icon: SlotIconView(
+                  icon: ext.effectiveIconOf(desc),
+                  color: iconColor,
+                  size: 20,
+                ),
+                tooltip: SlotShortcutCodec.formatWithShortcut(
+                  desc.label.isNotEmpty ? desc.label : desc.providerId,
+                  ext.effectiveShortcutOf(desc.uniqueKey, authorDefault: desc.shortcut),
+                ),
                 padding: const EdgeInsets.all(6),
                 constraints: const BoxConstraints(),
-                onPressed: () => PlayerSlotPresentationController.instance
-                    .openSlot(
-                  context,
-                  desc,
-                  readOnlyContext: ctx,
-                  allowSidePanel: allowSide,
-                ),
+                onPressed: () {
+                  final rc = {
+                    ...ctx,
+                    'host': HostSlotContextHub.instance.buildHostSnapshot(),
+                  };
+                  final isActionOnly = SlotCarrier.fromKey(desc.carrier) == SlotCarrier.action &&
+                      !(desc.entryPage?.trim().isNotEmpty ?? false);
+                  if (isActionOnly) {
+                    runKernelSlotActions(context, desc, readOnlyContext: rc);
+                  } else {
+                    PlayerSlotPresentationController.instance.openSlot(
+                      context,
+                      desc,
+                      readOnlyContext: rc,
+                      allowSidePanel: allowSide,
+                    );
+                  }
+                },
               ),
             const SizedBox(width: 4),
           ],

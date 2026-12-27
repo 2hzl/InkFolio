@@ -19,6 +19,8 @@ void main() {
 
   tearDown(() {
     RuleRepoGithubDirectHelper.testMemoryToken = null;
+    RuleRepoContributionService.instance.debugTargetRepoOverride = null;
+    RuleRepoContributionService.instance.debugGatewayUrlsOverride = null;
     CloudAuthService.instance.setSessionForTesting(
       token: '',
       userId: '',
@@ -46,7 +48,7 @@ void main() {
       expect(RuleRepoContributionService.resolveDefaultContributor(), 'mowen_dev');
     });
 
-    test('submitRule 校验必填简短说明并正确投递至网关 / 降级 IssueOps', () async {
+    test('submitRule 校验必填简短说明、未绑仓阻断并动态投递至云端网关 / 降级 IssueOps', () async {
       final rule = HikerRule(
         id: 'r1',
         title: '测试规则',
@@ -67,6 +69,33 @@ void main() {
         throwsArgumentError,
       );
 
+      await expectLater(
+        RuleRepoContributionService.instance.submitRule(
+          rule: rule,
+          category: 'video',
+          version: '2',
+          description: '未绑仓校验',
+          contributorName: '匿名用户',
+        ),
+        throwsA(isA<StateError>().having((e) => e.message, 'msg', contains('尚未绑定规则仓库'))),
+      );
+
+      expect(
+        RuleRepoContributionService.extractGithubRepoSlug(
+          'https://fastly.jsdelivr.net/gh/demo-org/demo-rules@main/rules-index.json',
+        ),
+        'demo-org/demo-rules',
+      );
+      expect(
+        RuleRepoContributionService.resolveGatewayUrls(),
+        ['${CloudAuthService.instance.serverBaseUrl.replaceAll(RegExp(r'/+$'), '')}/api/v1/community/submit-rule'],
+      );
+
+      RuleRepoContributionService.instance.debugTargetRepoOverride = 'demo-org/demo-rules';
+      RuleRepoContributionService.instance.debugGatewayUrlsOverride = const [
+        'https://gateway.example.invalid/api/v1/community/submit-rule',
+      ];
+
       Map<String, dynamic>? captured;
       final okDio = Dio()
         ..httpClientAdapter = _FakeJsonAdapter((req) {
@@ -74,7 +103,7 @@ void main() {
           return {
             'success': true,
             'prNumber': 88,
-            'prUrl': 'https://github.com/cloudcat223/deepcloud-rules/pull/88',
+            'prUrl': 'https://github.com/demo-org/demo-rules/pull/88',
             'message': 'PR 创建成功',
           };
         });
@@ -92,15 +121,7 @@ void main() {
       expect(res.prNumber, 88);
       expect(captured?['contributorName'], '匿名用户');
       expect(captured?['description'], '修复首页解析逻辑');
-      expect(captured?['targetRepo'], 'cloudcat223/deepcloud-rules');
-
-      expect(
-        RuleRepoContributionService.gatewayUrls,
-        [
-          'https://mowen.mcccd.cc.cd/api/v1/community/submit-rule',
-          'https://deepcloud-rules-bot.mowen2478.workers.dev/api/v1/community/submit-rule',
-        ],
-      );
+      expect(captured?['targetRepo'], 'demo-org/demo-rules');
 
       // 网关异常时降级为 IssueOps 链接，且不向用户透传原始 DioException 或仓库名称
       final failDio = Dio()..httpClientAdapter = _FailingAdapter();
@@ -114,10 +135,10 @@ void main() {
       );
       expect(fallback.success, isTrue);
       expect(fallback.isFallback, isTrue);
-      expect(fallback.prUrl, startsWith('https://github.com/cloudcat223/deepcloud-rules/issues/new'));
+      expect(fallback.prUrl, startsWith('https://github.com/demo-org/demo-rules/issues/new'));
       expect(fallback.message, isNot(contains('DioException')));
       expect(fallback.message, isNot(contains('GitHub')));
-      expect(fallback.message, isNot(contains('cloudcat223')));
+      expect(fallback.message, isNot(contains('demo-org')));
     });
 
     testWidgets('RuleRepoShareDialog 自动预填用户名且校验简短说明必填', (tester) async {
@@ -136,6 +157,13 @@ void main() {
       await tester.tap(find.text('提交分享'));
       await tester.pumpAndSettle();
       expect(find.text('请填写简短说明'), findsOneWidget);
+
+      // 填入说明但在未绑仓时提交：剥离 Bad state: 英文前缀
+      await tester.enterText(find.byType(TextField).last, '未绑仓提交提示校验');
+      await tester.tap(find.text('提交分享'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('尚未绑定规则仓库'), findsOneWidget);
+      expect(find.textContaining('Bad state:'), findsNothing);
 
       // 2. 已登录时预填登录用户名
       CloudAuthService.instance.setSessionForTesting(loggedIn: true, username: 'sea_user');
@@ -253,6 +281,7 @@ void main() {
         version: '1',
         description: '大体积规则免粘贴投递',
         contributorName: '灵梦',
+        targetRepo: 'demo-org/demo-rules',
         customDio: failDio,
         customPasteUploader: (content) async {
           uploadedContent = content;
@@ -295,7 +324,7 @@ void main() {
             return (201, {'content': {'sha': 'new_sha'}});
           }
           if (method == 'POST' && path.endsWith('/pulls')) {
-            return (201, {'number': 99, 'html_url': 'https://github.com/cloudcat223/deepcloud-rules/pull/99'});
+            return (201, {'number': 99, 'html_url': 'https://github.com/demo-org/demo-rules/pull/99'});
           }
           return (404, {'message': 'unexpected'});
         });
@@ -307,6 +336,7 @@ void main() {
         version: '1',
         description: '直提 PR 验证',
         contributorName: '灵梦',
+        targetRepo: 'demo-org/demo-rules',
         personalToken: 'ghp_test_123456',
         customDio: directDio,
       );
@@ -314,8 +344,8 @@ void main() {
       expect(res.success, isTrue);
       expect(res.isFallback, isFalse);
       expect(res.prNumber, 99);
-      expect(res.prUrl, 'https://github.com/cloudcat223/deepcloud-rules/pull/99');
-      expect(calls.any((c) => c.startsWith('POST /repos/cloudcat223/deepcloud-rules/pulls')), isTrue);
+      expect(res.prUrl, 'https://github.com/demo-org/demo-rules/pull/99');
+      expect(calls.any((c) => c.startsWith('POST /repos/demo-org/demo-rules/pulls')), isTrue);
     });
   });
 }

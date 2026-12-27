@@ -47,7 +47,9 @@ extension _HomePortalPart on _HomePageState {
       return HomeStateViews.buildLoading(context);
     }
     if (_currentRule == null && _rules.isEmpty && _pageStack.isEmpty && _errorMessage == null) {
-      return HomeEmptyOnboardingCanvas(
+      return CodeWorkbenchPage(
+        key: const ValueKey('home_default_code_workbench'),
+        embeddedInHome: true,
         onOpenImport: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (routeCtx) => RulesManagerPage(

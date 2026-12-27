@@ -26,6 +26,7 @@ import 'sync/developer_workbench_tile.dart';
 import 'sync/sponsor_author_tile.dart';
 import 'sync/storage_cache_section.dart';
 import 'sync/user_agreement_tile.dart';
+import 'sync/workspace_extensions_settings_tile.dart';
 import 'rules/hiker_file_export_helper.dart';
 import 'rules/hiker_file_import_helper.dart';
 import '../../core/agent/local_agent_mcp_server.dart';
@@ -169,6 +170,8 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 14 : 12),
         const AppearanceSettingsTile(),
         SizedBox(height: isTv ? 14 : 12),
+        WorkspaceExtensionsSettingsTile(isDark: isDark),
+        SizedBox(height: isTv ? 14 : 12),
         const OsControlCenterTile(),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '存储与缓存管理', isTv: isTv),
@@ -207,7 +210,7 @@ class _SyncPageState extends State<SyncPage> {
         SponsorAuthorTile(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         UserAgreementTile(isDark: isDark),
-        if (!CloudAuthService.instance.isOfflineOnlyMode) ...[
+        if (CloudAuthService.instance.isLoggedIn) ...[
           SizedBox(height: isTv ? 14 : 12),
           DeveloperWorkbenchTile(isDark: isDark),
         ],
@@ -232,20 +235,11 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
-  Widget _buildSectionHeader(ThemeData theme, String title,
-      {bool isTv = false}) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: isTv ? 15 : 13,
-          fontWeight: FontWeight.bold,
-          color: theme.colorScheme.primary,
-        ),
-      ),
-    );
-  }
+  Widget _buildSectionHeader(ThemeData theme, String title, {bool isTv = false}) => Padding(
+        padding: const EdgeInsets.only(left: 4),
+        child: Text(title,
+            style: TextStyle(fontSize: isTv ? 15 : 13, fontWeight: FontWeight.bold, color: theme.colorScheme.primary)),
+      );
 
   Widget _buildAgentBridgeTile() {
     final enabled = AppSettings.instance.enableAgentMcpServer;

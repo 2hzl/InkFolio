@@ -57,8 +57,9 @@ import 'detail/detail_auto_play_resolver.dart';
 import 'favorites_history_page.dart';
 import 'home/home_detail_aggregation_helper.dart';
 import 'home/home_detail_resume_helper.dart';
-import 'home/home_empty_onboarding_canvas.dart';
 import 'home/home_feature_guide_helper.dart';
+import 'home/home_frame_pagination_helper.dart';
+import 'workbench/code_workbench_page.dart';
 import 'home/home_handoff_banner.dart';
 import 'home/home_inline_player_host.dart';
 import 'home/home_minus_one_drawer.dart';
@@ -225,28 +226,28 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       setState(() => _scrolledPastHero = passedHero);
     }
 
-    if (_pageStack.length != 1 ||
-        _isLoadingMore ||
-        _isLoading ||
-        _isExecutingRule ||
-        _isAutoPaging ||
-        _currentRule == null) {
+    if (_isLoadingMore || _isLoading || _isExecutingRule || _isAutoPaging || _currentRule == null) return;
+    if (_scrollController.position.maxScrollExtent <= 0 || _scrollController.position.pixels < _scrollController.position.maxScrollExtent - 260) return;
+    if (_pageStack.length >= 2) {
+      final top = _pageStack.last;
+      if (HomeFramePaginationHelper.supportsFramePagination(top) && top.hasMore && !top.isLoading) _loadMoreTopFrame(top);
       return;
     }
+    if (_pageStack.length != 1) return;
+    if (_hasMore && _currentRuleSupportsPaging) { _loadMore(); return; }
+    final nextPageItem = _findNextPageItem(_pageStack.first.items);
+    if (nextPageItem != null) _triggerAutoNextPage(nextPageItem);
+  }
 
-    final isNearBottom = _scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200;
-    if (!isNearBottom) return;
-
-    if (_hasMore && _currentRuleSupportsPaging) {
-      _loadMore();
-      return;
-    }
-
-    if (_pageStack.isNotEmpty) {
-      final nextPageItem = _findNextPageItem(_pageStack.first.items);
-      if (nextPageItem != null) {
-        _triggerAutoNextPage(nextPageItem);
+  Future<void> _loadMoreTopFrame(PageFrame frame) async {
+    _mutateState(() => _isLoadingMore = true);
+    try {
+      final updated = await HomeFramePaginationHelper.loadNextFramePage(frame: frame);
+      if (mounted && updated != null && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        _mutateState(() => _pageStack[_pageStack.length - 1] = updated);
       }
+    } finally {
+      if (mounted) _mutateState(() => _isLoadingMore = false);
     }
   }
 
@@ -399,6 +400,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final screenWidth = MediaQuery.of(context).size.width;
     final double panelWidth = HomeMinusOneDrawer.panelWidthFor(screenWidth);
 
+    final isWorkbenchHome = isPureHome && _currentRule == null && _rules.isEmpty && _pageStack.isEmpty && _errorMessage == null;
     return AnimatedBuilder(
       animation: _minusOneController,
       builder: (context, child) => PopScope(
@@ -430,7 +432,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       child: TvNavigationScope(child: AdaptiveScaffold(
         currentIndex: _currentNavIndex,
         showTitleBar: (isPureHome || _currentNavIndex != 0) && !isImmersiveSubpage && !isDeepAppShell,
-        showSearch: isPureHome && !isImmersiveSubpage && !isDeepAppShell && !hideDeepAppSearch,
+        showSearch: isPureHome && !isWorkbenchHome && !isImmersiveSubpage && !isDeepAppShell && !hideDeepAppSearch,
         showMenuButton: (isPureHome || _currentNavIndex != 0) && !isImmersiveSubpage && !isDeepAppShell,
         showNavigationBar: false,
         useTopBarNavigation: true,
@@ -456,7 +458,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         },
         searchPlaceholder: _currentRule != null
             ? '在「${_currentRule!.title}」或全网搜索...'
-            : '搜索小程序、影片、全网资源...',
+            : '搜索本地规则或工作区...',
         brandTooltip: '负一屏 · 小程序列表',
         destinations: destinations,
         body: bodyWidget,

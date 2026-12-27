@@ -14,6 +14,7 @@ import '../toolkits/dsl_resource_source_store.dart';
 import '../toolkits/toolkit_models.dart';
 import '../together/together_bookmark_store.dart';
 import '../together/together_room_service.dart';
+import 'cloud_sync_doc_models.dart';
 import 'sync_storage_filter.dart';
 import 'webdav_restore_helper.dart';
 
@@ -23,7 +24,7 @@ class WebDavDomainMerger {
 
   static Future<void> applyPreferencesMap(Map<String, dynamic> remotePrefs) async {
     final db = AppDatabase.instance;
-    final remoteTs = (remotePrefs['updatedAt'] as num?)?.toInt() ?? 0;
+    final remoteTs = CloudSyncDocCodec.asInt(remotePrefs['updatedAt']);
     final localTs = int.tryParse(await db.getVar('sys_domain_sync_pref_updated_at') ?? '0') ?? 0;
     final togetherChanged = await mergeTogetherPrefs(
       remotePrefs['together'],
@@ -284,7 +285,7 @@ class WebDavDomainMerger {
           customRoles: (map['customRoles'] is List) ? (map['customRoles'] as List).map((e) => '$e').toList() : const [],
           description: '${map['description'] ?? ''}',
           source: '${map['source'] ?? 'sync'}',
-          registeredAtMs: (map['registeredAtMs'] as num?)?.toInt() ?? 0,
+          registeredAtMs: CloudSyncDocCodec.asInt(map['registeredAtMs']),
         ),
       );
       if (appId.isNotEmpty && map['enabled'] is bool) {
@@ -303,7 +304,7 @@ class WebDavDomainMerger {
         if (raw is! Map) continue;
         final key = '${raw['key'] ?? ''}'.trim();
         final value = '${raw['value'] ?? ''}';
-        final remoteTs = (raw['updateTime'] as num?)?.toInt() ?? 0;
+        final remoteTs = CloudSyncDocCodec.asInt(raw['updateTime']);
         if (!SyncStorageFilter.isPlayProgressKey(key) || value.isEmpty) continue;
         final rows = await sqlite.query('hk_storage', where: 'storage_key = ?', whereArgs: [key], limit: 1);
         final localTs = rows.isEmpty
@@ -320,6 +321,8 @@ class WebDavDomainMerger {
             },
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
+          VariableDao.invalidateReadCache(key);
+          HikerStorageBridge.updateVarMemoryCache(key, value);
         }
       }
     });
@@ -335,7 +338,7 @@ class WebDavDomainMerger {
         if (raw is! Map) continue;
         final key = '${raw['key'] ?? ''}'.trim();
         final value = '${raw['value'] ?? ''}';
-        final remoteTs = (raw['updateTime'] as num?)?.toInt() ?? 0;
+        final remoteTs = CloudSyncDocCodec.asInt(raw['updateTime']);
         if (key.isEmpty ||
             SyncStorageFilter.isLocalOnlyStorageKey(key) ||
             SyncStorageFilter.domainManagedStorageKeys.contains(key)) {

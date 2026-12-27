@@ -147,6 +147,72 @@ class DeveloperManualDslSections {
         '纯 BlockRef 小组件需包一层 DeepApp page 并在 contributes.slots 指定 entryPage，或通过 component 字段内联节点。',
       ],
     ),
+    const ManualSection(
+      id: 'ov_slot_dev_tutorial',
+      title: '七、插槽开发与双向通信实战教程（DSL + WebBundle）',
+      badge: 'Slot Lab',
+      summary: '掌握三类插槽命名空间、父子双向数据流（slotData / host / slotEmit）与 WebBundle 开发接入，直接配合「插槽实验室」一键套件边点边学。',
+      rows: [
+        ManualTableRow(
+          name: 'app:<appId>.<slot>',
+          detail: '应用专属插槽：父页写 slot: "demo_panel" 自动补全作用域，无需用户手动建槽，导入即联动',
+          example: '"slot": "app:slot-lab-studio.demo_panel"',
+        ),
+        ManualTableRow(
+          name: 'custom.<name>',
+          detail: '全局自定义插槽：需先在「插槽管理」新建启用，随后可在任意 DSL 直接引用（免写 scope: "host"）',
+          example: '"slot": "custom.lab_card"',
+        ),
+        ManualTableRow(
+          name: 'ExtensionSlot 嵌入节点',
+          detail: '支持 layout(column/row/grid/single)、emptyFallback(hide/placeholder)、maxItems、context 与数组 onEvent',
+          example: '"type": "ExtensionSlot"',
+        ),
+        ManualTableRow(
+          name: '只读上下文注入',
+          detail: '子插槽通过 route.slotData 读取父传参，通过 route.host 读取当前规则、域、明暗主题与脱敏 activeMedia',
+          example: r'${route.slotData.keyword} / ${route.host.currentRuleTitle}',
+        ),
+        ManualTableRow(
+          name: '双向事件回调',
+          detail: '子 DSL 用 slotEmit，WebBundle 用 client.slot.emit/onContext；独立侧栏无父监听方时事件静默结束',
+          example: '{"type":"slotEmit","event":"pick_item","payload":{...}}',
+        ),
+      ],
+      bullets: [
+        '最大嵌套深度为 2 层，并自动阻断 A → B → A 或父页面挂进自身的循环嵌套。',
+        'WebBundle .zip 根目录必须包含 mohai-slot.json、index.html 与 mohai-web-bridge.js，禁含原生可执行二进制。',
+        '完整图文教程见仓库 docs/development/slot-development-guide.md。',
+      ],
+      codeBlocks: [
+        ManualCodeBlock(
+          label: '父页面嵌入 ExtensionSlot 并监听回调',
+          language: 'json',
+          code: '''{
+  "id": "demo_slot",
+  "type": "ExtensionSlot",
+  "props": {
+    "slot": "demo_panel",
+    "emptyFallback": "placeholder",
+    "context": { "keyword": "\${state.keyword}" },
+    "onEvent": [
+      { "type": "setState", "patch": { "lastEvent": "\${event.name}" } },
+      { "type": "toast", "message": "收到: \${event.name}" }
+    ]
+  }
+}''',
+        ),
+        ManualCodeBlock(
+          label: 'WebBundle 双向通信最小代码',
+          language: 'javascript',
+          code: '''import { createMohaiClient } from './mohai-web-bridge.js';
+const client = createMohaiClient();
+client.slot.onContext((ctx) => console.log('context', ctx));
+await client.slot.emit('web_pick', { note: 'hello' });
+await client.host.syncTheme();''',
+        ),
+      ],
+    ),
   ];
 
   static final List<ManualSection> dslV1Sections = [

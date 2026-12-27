@@ -163,45 +163,57 @@ class _HikerSidebarCheckinBarState extends State<HikerSidebarCheckinBar> {
               message: !signedIn
                   ? '点击登录云端通行证并签到'
                   : (checkedToday ? '今日已签到，点击查看墨水钱包' : '点击每日签到领取 +5 墨水'),
-              child: Container(
-                height: isTv ? 38 : 30,
-                padding: EdgeInsets.symmetric(horizontal: widget.compact ? 7 : 10),
-                decoration: BoxDecoration(
-                  color: bgColor,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: (!signedIn || checkedToday)
-                        ? colors.outlineVariant.withOpacity(0.35)
-                        : colors.primary.withOpacity(0.28),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    if (_checkingIn)
-                      SizedBox(
-                        width: isTv ? 15 : 13,
-                        height: isTv ? 15 : 13,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
-                      )
-                    else
-                      Icon(iconData, size: isTv ? 16 : 14, color: fgColor),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: isTv ? 13 : (widget.compact ? 11 : 12),
-                          fontWeight: checkedToday ? FontWeight.w500 : FontWeight.w600,
-                          color: fgColor,
-                        ),
+              child: LayoutBuilder(
+                builder: (context, btnConstraints) {
+                  final tightBtn = btnConstraints.maxWidth < 92;
+                  return Container(
+                    height: isTv ? 38 : 30,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: tightBtn ? 5 : (widget.compact ? 7 : 9),
+                    ),
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: (!signedIn || checkedToday)
+                            ? colors.outlineVariant.withOpacity(0.35)
+                            : colors.primary.withOpacity(0.28),
                       ),
                     ),
-                    if (signedIn && !checkedToday && !widget.compact)
-                      Icon(Icons.water_drop_rounded, size: 12, color: colors.primary.withOpacity(0.8)),
-                  ],
-                ),
+                    child: Row(
+                      children: [
+                        if (_checkingIn)
+                          SizedBox(
+                            width: isTv ? 15 : 13,
+                            height: isTv ? 15 : 13,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
+                          )
+                        else
+                          Icon(iconData, size: isTv ? 16 : (tightBtn ? 12.5 : 14), color: fgColor),
+                        SizedBox(width: tightBtn ? 3 : 5),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontSize: isTv ? 13 : (widget.compact ? 11 : 12),
+                                  fontWeight: checkedToday ? FontWeight.w500 : FontWeight.w600,
+                                  color: fgColor,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ),
@@ -228,6 +240,7 @@ class _HikerSidebarCheckinBarState extends State<HikerSidebarCheckinBar> {
               ),
               child: Stack(
                 alignment: Alignment.center,
+                clipBehavior: Clip.none,
                 children: [
                   Icon(
                     unreadCount > 0 ? Icons.notifications_active_outlined : Icons.notifications_none_rounded,
@@ -236,14 +249,25 @@ class _HikerSidebarCheckinBarState extends State<HikerSidebarCheckinBar> {
                   ),
                   if (unreadCount > 0)
                     Positioned(
-                      right: 5,
-                      top: 5,
+                      right: 1,
+                      top: 1,
                       child: Container(
-                        width: 7,
-                        height: 7,
+                        key: const ValueKey('sidebar_inbox_unread_badge'),
+                        constraints: const BoxConstraints(minWidth: 13, minHeight: 13),
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: colors.error,
-                          shape: BoxShape.circle,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          unreadCount > 99 ? '99+' : '$unreadCount',
+                          style: TextStyle(
+                            fontSize: 8,
+                            height: 1.0,
+                            fontWeight: FontWeight.w700,
+                            color: colors.onError,
+                          ),
                         ),
                       ),
                     ),

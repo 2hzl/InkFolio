@@ -164,6 +164,7 @@ class MainActivity : FlutterActivity() {
                         val mgrUiTv = uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
                         result.success(
                             mapOf(
+                                "sdkInt" to Build.VERSION.SDK_INT,
                                 "isTelevisionUiMode" to (configUiTv || mgrUiTv),
                                 "isTelevisionFeature" to packageManager.hasSystemFeature("android.hardware.type.television"),
                                 "hasLeanback" to packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),

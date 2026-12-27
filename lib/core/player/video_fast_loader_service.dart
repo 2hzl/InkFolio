@@ -345,11 +345,16 @@ class VideoFastLoaderService {
                 isComplete = cr != null && cr.start == 0 && cr.total != null && cr.end == cr.total! - 1;
               }
               if (isComplete) {
-                LocalMediaProxyRelayCache.put(
-                  url: segUrl,
-                  bytes: Uint8List.fromList(body),
-                  contentType: segResp.headers.value('content-type') ?? 'video/mp2t',
-                );
+                final lowerSeg = segUrl.toLowerCase();
+                final looksPlaylist = lowerSeg.contains('.m3u8') ||
+                    (body.length >= 7 && utf8.decode(body.sublist(0, 7), allowMalformed: true) == '#EXTM3U');
+                if (!looksPlaylist) {
+                  LocalMediaProxyRelayCache.put(
+                    url: segUrl,
+                    bytes: Uint8List.fromList(body),
+                    contentType: segResp.headers.value('content-type') ?? 'video/mp2t',
+                  );
+                }
               }
             }
           } catch (_) {}

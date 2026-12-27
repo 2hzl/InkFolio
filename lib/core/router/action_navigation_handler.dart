@@ -49,10 +49,12 @@ class ActionNavigationHandler {
   }) async {
     switch (nav.kind) {
       case HikerNavKind.toast:
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(nav.url), duration: const Duration(seconds: 2)),
-        );
+        if (nav.url.trim().isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(nav.url), duration: const Duration(seconds: 2)),
+          );
+        }
         break;
 
       case HikerNavKind.copy:

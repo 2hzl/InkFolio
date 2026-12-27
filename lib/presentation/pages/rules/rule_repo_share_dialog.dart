@@ -88,7 +88,7 @@ class _RuleRepoShareDialogState extends State<RuleRepoShareDialog> {
       }
       if (mounted) setState(() => _result = res);
     } catch (e) {
-      if (mounted) setState(() => _errorText = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() => _errorText = e.toString().replaceFirst(RegExp(r'^(?:Exception|Bad state|Invalid argument\(s\)):\s*'), ''));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

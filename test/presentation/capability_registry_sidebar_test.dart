@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
+import 'package:deepcloud_mobile/core/config/workspace_mode_preferences.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_models.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
 import 'package:deepcloud_mobile/core/kernel/hiker_adapter.dart';
@@ -119,6 +121,19 @@ void main() {
 
     var refreshCount = 0;
     HikerRule? openedRule;
+
+    CloudAuthService.instance.setSessionForTesting(
+      token: 'tok',
+      userId: '1',
+      username: 'dev',
+      loggedIn: true,
+      offlineGuestMode: false,
+    );
+    WorkspaceModePreferences.instance.resetForTest(freeAssemblyMode: true);
+    addTearDown(() {
+      WorkspaceModePreferences.instance.resetForTest(freeAssemblyMode: false);
+      CloudAuthService.instance.setSessionForTesting(loggedIn: false, offlineGuestMode: false);
+    });
 
     await tester.pumpWidget(
       MaterialApp(

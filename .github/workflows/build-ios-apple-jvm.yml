@@ -1,4 +1,4 @@
-name: Prebuild iOS Zero JVM (TVAppleRuntime iOS 15.5)
+name: Prebuild iOS Zero JVM (TVAppleRuntime iOS 14.0)
 
 on:
   push:
@@ -13,7 +13,7 @@ on:
       ios_min_version:
         description: 'Minimum iOS deployment target'
         required: false
-        default: '15.5'
+        default: '14.0'
       dex2jar_url:
         description: 'Optional pure-Java dex2jar zip URL to bundle into JavaHost/lib'
         required: false
@@ -25,7 +25,7 @@ on:
 
 jobs:
   build-apple-jvm:
-    name: Build TVAppleRuntime XCFramework (Zero, iOS 15.5)
+    name: Build TVAppleRuntime XCFramework (Zero, iOS 14.0)
     runs-on: macos-latest
     timeout-minutes: 120
     permissions:

@@ -188,7 +188,13 @@ void main() {
       sourceId: 'rule_only',
       sourceCodeOverride: "var rule = { title: '测试', host: 'https://demo.invalid', 一级: '.item' };",
     );
-    expect(ruleOnly['ok'], isFalse);
-    expect('${ruleOnly['error']}', contains('drpy2 运行库'));
+    expect(ruleOnly['ok'], isTrue, reason: '声明式 var rule 现已由内置轻量适配器直跑: $ruleOnly');
+
+    final invalidJs = await DrpyLocalRunner.instance.loadSource(
+      sourceId: 'invalid_js',
+      sourceCodeOverride: 'var x = 1;',
+    );
+    expect(invalidJs['ok'], isFalse);
+    expect('${invalidJs['error']}', contains('var rule'));
   });
 }

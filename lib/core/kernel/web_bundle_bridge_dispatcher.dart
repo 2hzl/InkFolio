@@ -29,23 +29,21 @@ class WebBundleBridgeDispatcher {
 
   static void resetToastThrottleForTest() => _lastToastByProvider.clear();
 
+  static bool _isPrivateIpv4Octets(int a, int b) =>
+      a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127) ||
+      (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168);
+
   static bool isBlockedAddress(InternetAddress addr) {
     final raw = addr.rawAddress;
     if (addr.isLoopback || addr.isLinkLocal || addr.isMulticast) return true;
     if (addr.type == InternetAddressType.IPv4 && raw.length == 4) {
-      final a = raw[0], b = raw[1];
-      if (a == 0 || a == 10 || a == 127) return true;
-      if (a == 169 && b == 254) return true;
-      if (a == 172 && b >= 16 && b <= 31) return true;
-      if (a == 192 && b == 168) return true;
-      return false;
+      return _isPrivateIpv4Octets(raw[0], raw[1]);
     }
     if (addr.type == InternetAddressType.IPv6 && raw.length == 16) {
-      final allZero = raw.every((x) => x == 0);
-      if (allZero) return true;
-      final isUla = (raw[0] & 0xFE) == 0xFC;
-      final isLinkLocal = raw[0] == 0xFE && (raw[1] & 0xC0) == 0x80;
-      return isUla || isLinkLocal;
+      if (raw.every((x) => x == 0)) return true;
+      final isV4Mapped = raw[10] == 0xFF && raw[11] == 0xFF && raw.take(10).every((x) => x == 0);
+      if (isV4Mapped) return _isPrivateIpv4Octets(raw[12], raw[13]);
+      return (raw[0] & 0xFE) == 0xFC || (raw[0] == 0xFE && (raw[1] & 0xC0) == 0x80);
     }
     return true;
   }
@@ -123,6 +121,8 @@ class WebBundleBridgeDispatcher {
   )? navigatorInvoker;
   final Future<bool> Function(Uri uri)? openUrl;
   final void Function(String message)? showToast;
+  final bool Function(String eventName, Map<String, dynamic> payload)? slotEventEmitter;
+  final Future<Map<String, dynamic>> Function(String action, Map<String, dynamic> payload)? browserDebugHandler;
 
   const WebBundleBridgeDispatcher({
     required this.providerId,
@@ -143,6 +143,8 @@ class WebBundleBridgeDispatcher {
     this.navigatorInvoker,
     this.openUrl,
     this.showToast,
+    this.slotEventEmitter,
+    this.browserDebugHandler,
   });
 
   List<String> get _activePermissions => permissionsProvider?.call() ?? permissions;
@@ -207,6 +209,12 @@ class WebBundleBridgeDispatcher {
           'ok': true,
           'data': themeTokensProvider?.call() ?? defaultThemeTokens(),
         };
+      case 'slot.emit':
+        final evName = '${payload['event'] ?? payload['name'] ?? ''}'.trim();
+        if (evName.isEmpty) return {'ok': false, 'message': '缺少事件名称 event'};
+        final evData = payload['payload'] is Map ? Map<String, dynamic>.from(payload['payload'] as Map) : <String, dynamic>{'value': payload['payload']};
+        final emitted = slotEventEmitter?.call(evName, evData) ?? false;
+        return {'ok': emitted, 'message': emitted ? 'ok' : '未连接父插槽事件通道'};
       case 'player.command':
         final cmd = '${payload['command'] ?? ''}';
         final fn = playerCommand;
@@ -335,6 +343,18 @@ class WebBundleBridgeDispatcher {
         }
         final proxy = httpProxy ?? defaultHttpRequest;
         return proxy(payload);
+      case 'browser.getState':
+      case 'browser.setCapture':
+      case 'browser.setPreserveLog':
+      case 'browser.getConsole':
+      case 'browser.getNetwork':
+      case 'browser.eval':
+      case 'browser.inspectDom':
+      case 'browser.inspectStorage':
+      case 'browser.clear':
+        if (!perms.contains('browser.debug')) return {'ok': false, 'message': '未授权 browser.debug'};
+        if (browserDebugHandler == null) return {'ok': false, 'message': '浏览器调试桥未挂载'};
+        return browserDebugHandler!(method.substring('browser.'.length), payload);
       default:
         return {'ok': false, 'message': '未知桥接方法: $method'};
     }
@@ -408,6 +428,13 @@ class WebBundleBridgeDispatcher {
     if (!allowedHttpMethods.contains(method)) return {'ok': false, 'message': '不支持的 HTTP 方法: $method'};
     var body = payload['body'];
     final rawHeaders = payload['headers'];
+    final headersMap = <String, String>{};
+    if (rawHeaders is Map) {
+      rawHeaders.forEach((k, v) {
+        final key = '$k'.trim();
+        if (key.isNotEmpty) headersMap[key] = '$v';
+      });
+    }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
       for (var hop = 0; hop <= maxHttpRedirects; hop++) {
@@ -415,12 +442,7 @@ class WebBundleBridgeDispatcher {
         if (uriErr != null) return {'ok': false, 'message': uriErr};
         final req = await client.openUrl(method, uri).timeout(const Duration(seconds: 10));
         req.followRedirects = false;
-        if (rawHeaders is Map) {
-          rawHeaders.forEach((k, v) {
-            final key = '$k'.trim();
-            if (key.isNotEmpty) req.headers.set(key, '$v');
-          });
-        }
+        headersMap.forEach(req.headers.set);
         if (body != null && method != 'GET' && method != 'HEAD') {
           req.add(utf8.encode(body is String ? body : jsonEncode(body)));
         }
@@ -428,9 +450,16 @@ class WebBundleBridgeDispatcher {
         final location = resp.headers.value(HttpHeaders.locationHeader);
         final isRedirect = const {301, 302, 303, 307, 308}.contains(resp.statusCode);
         if (isRedirect && location != null && location.trim().isNotEmpty) {
-          await resp.drain<void>();
+          await resp.drain<void>().timeout(const Duration(seconds: 5));
           if (hop >= maxHttpRedirects) return {'ok': false, 'message': '重定向次数超过安全上限 ($maxHttpRedirects)'};
-          uri = uri.resolve(location.trim());
+          final nextUri = uri.resolve(location.trim());
+          if (nextUri.scheme != uri.scheme || nextUri.host != uri.host || nextUri.port != uri.port) {
+            headersMap.removeWhere((k, _) {
+              final lk = k.toLowerCase();
+              return lk == 'authorization' || lk == 'cookie';
+            });
+          }
+          uri = nextUri;
           if (resp.statusCode == 303 && method != 'GET' && method != 'HEAD') {
             method = 'GET';
             body = null;
@@ -438,7 +467,7 @@ class WebBundleBridgeDispatcher {
           continue;
         }
         final collected = <int>[];
-        await for (final chunk in resp) {
+        await for (final chunk in resp.timeout(const Duration(seconds: 15))) {
           if (collected.length + chunk.length > maxHttpResponseBytes) {
             return {'ok': false, 'message': '响应体超过 2MB 安全上限'};
           }

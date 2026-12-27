@@ -56,7 +56,9 @@ class DownloadHlsExecutor {
     final List<String> rewrittenLocalLines = [];
     final List<String> proxyTemplateLines = [];
     String? encKeyPath;
+    final Map<String, String> keyUriToFileName = {};
     Uint8List? keyIv;
+    int mediaSequence = 0;
     String? initMapPath;
     int segmentIndex = 0;
 
@@ -64,12 +66,24 @@ class DownloadHlsExecutor {
       final trimmed = rawLine.trim();
       if (trimmed.isEmpty) continue;
 
+      if (trimmed.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
+        final seqVal = int.tryParse(trimmed.substring('#EXT-X-MEDIA-SEQUENCE:'.length).trim());
+        if (seqVal != null && seqVal >= 0) mediaSequence = seqVal;
+        rewrittenLocalLines.add(trimmed);
+        proxyTemplateLines.add(trimmed);
+        continue;
+      }
+
       if (trimmed.startsWith('#EXT-X-KEY:')) {
         final keyMatch = RegExp(r'URI="([^"]+)"').firstMatch(trimmed);
         if (keyMatch != null) {
           final rawKeyUri = keyMatch.group(1)!;
           final resolvedKey = uriBase.resolve(rawKeyUri).toString();
-          final localKeyFile = File(p.join(taskDir.path, 'enc.key'));
+          final keyFileName = keyUriToFileName.putIfAbsent(
+            resolvedKey,
+            () => 'enc_${keyUriToFileName.length}.key',
+          );
+          final localKeyFile = File(p.join(taskDir.path, keyFileName));
           if (!await localKeyFile.exists()) {
             final keyBytes = await DownloadCurlFallback.fetchBytes(
               dio,
@@ -79,7 +93,7 @@ class DownloadHlsExecutor {
             );
             if (keyBytes != null) await localKeyFile.writeAsBytes(keyBytes, flush: true);
           }
-          encKeyPath = localKeyFile.path;
+          encKeyPath ??= localKeyFile.path;
           final ivMatch = RegExp(r'IV=0x([0-9a-fA-F]{32})').firstMatch(trimmed);
           if (ivMatch != null) {
             final hex = ivMatch.group(1)!;
@@ -87,7 +101,7 @@ class DownloadHlsExecutor {
               for (int i = 0; i < 32; i += 2) int.parse(hex.substring(i, i + 2), radix: 16),
             ]);
           }
-          rewrittenLocalLines.add(trimmed.replaceFirst(rawKeyUri, 'enc.key'));
+          rewrittenLocalLines.add(trimmed.replaceFirst(rawKeyUri, keyFileName));
           proxyTemplateLines.add('__ENC_KEY_LINE__:$trimmed');
           continue;
         }
@@ -218,15 +232,38 @@ class DownloadHlsExecutor {
       throw DioException.requestCancelled(requestOptions: RequestOptions(path: effectiveUrl), reason: 'paused');
     }
 
+    // 末轮低并发补漏：严禁缺失切片时假装下载完成；保留已落盘分片供续传
+    List<int> collectMissingIndices() => [
+          for (int i = 0; i < segmentUrls.length; i++)
+            if (!session.segmentFile(i).existsSync() || session.segmentFile(i).lengthSync() <= 0) i,
+        ];
+    var missing = collectMissingIndices();
+    if (missing.isNotEmpty && !cancelToken.isCancelled) {
+      await Future.delayed(const Duration(milliseconds: 600));
+      for (final idx in missing) {
+        if (cancelToken.isCancelled) break;
+        await downloadSegment(idx);
+      }
+      if (cancelToken.isCancelled) {
+        throw DioException.requestCancelled(requestOptions: RequestOptions(path: effectiveUrl), reason: 'paused');
+      }
+      missing = collectMissingIndices();
+    }
+
     if (completedCount == 0) {
       throw Exception('全部视频切片下载失败');
+    }
+    if (missing.isNotEmpty) {
+      final done = segmentUrls.length - missing.length;
+      throw Exception('下载未完整（已完成 $done/${segmentUrls.length} 片，缺少 ${missing.length} 片；点击重试将仅补齐缺失切片）');
     }
 
     final localM3u8File = File(p.join(taskDir.path, 'index.m3u8'));
     await localM3u8File.writeAsString(rewrittenLocalLines.join('\n'), flush: true);
     session.isCompleted = true;
 
-    if (await DownloadHlsMerger.isMergeEnabled()) {
+    // 多密钥轮换 HLS 保留完整本地 index.m3u8 + enc_N.key 交由 libmpv 逐段解密，不强制按单密钥合并
+    if (keyUriToFileName.length <= 1 && await DownloadHlsMerger.isMergeEnabled()) {
       final segFiles = List<File>.generate(segmentUrls.length, (i) => session.segmentFile(i));
       final merged = await DownloadHlsMerger.mergeToSingleVideo(
         taskDir: taskDir,
@@ -234,6 +271,7 @@ class DownloadHlsExecutor {
         localM3u8Path: localM3u8File.path,
         encKeyPath: encKeyPath,
         keyIv: keyIv,
+        mediaSequence: mediaSequence,
         initMapPath: initMapPath,
       );
       if (merged != null) {

@@ -3,13 +3,24 @@ import '../../core/kernel/custom_slot_models.dart';
 import '../../core/kernel/slot_mount_models.dart';
 import 'slot_management_domains.dart';
 
+/// 允许用户新建自定义插槽的宿主域（排除只读的 `mediaPipeline`）
+const List<CustomSlotDomainKey> kCreatableCustomSlotDomains = [
+  CustomSlotDomainKey.home,
+  CustomSlotDomainKey.sidebar,
+  CustomSlotDomainKey.videoPlayer,
+  CustomSlotDomainKey.audioPlayer,
+  CustomSlotDomainKey.browser,
+];
+
 CustomSlotDomainKey slotManageDomainToCustomKey(SlotManageDomain domain) =>
     switch (domain) {
       SlotManageDomain.home => CustomSlotDomainKey.home,
       SlotManageDomain.sidebar => CustomSlotDomainKey.sidebar,
       SlotManageDomain.videoPlayer => CustomSlotDomainKey.videoPlayer,
       SlotManageDomain.audioPlayer => CustomSlotDomainKey.audioPlayer,
-      SlotManageDomain.mediaPipeline => CustomSlotDomainKey.mediaPipeline,
+      SlotManageDomain.browser => CustomSlotDomainKey.browser,
+      SlotManageDomain.apps => CustomSlotDomainKey.home,
+      SlotManageDomain.mediaPipeline => CustomSlotDomainKey.home,
     };
 
 /// 新建或编辑用户自定义插槽弹窗（`custom.<name>`）
@@ -24,6 +35,11 @@ Future<void> showCustomSlotEditDialog(
   );
   final labelCtrl = TextEditingController(text: existing?.label ?? '');
   final descCtrl = TextEditingController(text: existing?.description ?? '');
+  final domainOptions = <CustomSlotDomainKey>[
+    ...kCreatableCustomSlotDomains,
+    if (existing != null && !kCreatableCustomSlotDomains.contains(existing.domain))
+      existing.domain,
+  ];
   var domain = existing?.domain ?? slotManageDomainToCustomKey(initialDomain);
   var presentation = existing?.presentation ?? SlotPresentation.sidePanel;
   final carriers = <SlotCarrier>{
@@ -66,7 +82,7 @@ Future<void> showCustomSlotEditDialog(
                 DropdownButtonFormField<CustomSlotDomainKey>(
                   value: domain,
                   decoration: const InputDecoration(labelText: '所属域'),
-                  items: CustomSlotDomainKey.values
+                  items: domainOptions
                       .map((d) => DropdownMenuItem(value: d, child: Text(d.label)))
                       .toList(),
                   onChanged: (v) {

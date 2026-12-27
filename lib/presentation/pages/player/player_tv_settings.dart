@@ -4,6 +4,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/player_config.dart';
+import '../../../core/player/player_tv_sync_helper.dart';
 import '../../../core/player/player_skip_intro_outro.dart';
 import '../../../core/kernel/contribution_registry.dart';
 import '../../../core/together/together_room_service.dart';
@@ -181,14 +182,14 @@ Future<void> showTvPlayerSettings(
       TvSettingEntry(
           id: 'setting-hwdec',
           title: '解码模式',
-          value: () => const {'auto':'稳态硬解','mediacodec-copy':'稳态硬解','mediacodec':'直通硬解','auto-copy':'兼容硬解','no':'兼容软解'}[hwdec] ?? '自动',
+          value: () => PlayerTvSyncHelper.decodeModeLabel(hwdec, isTv: true),
           isEnabled: () => player != null,
           hint: player == null ? '当前不可用' : '确认选择解码模式',
           onActivate: () => showTvChoices<String>(context,
               canApply: canApply,
               title: '解码模式',
               current: () => hwdec,
-              options: [('稳态硬解（推荐）', 'auto'), ('稳态复制硬解', 'mediacodec-copy'), ('直通硬解', 'mediacodec'), ('兼容硬解', 'auto-copy'), ('兼容软解', 'no')],
+              options: [for (final opt in PlayerTvSyncHelper.buildHwdecOptions(isTv: true)) (opt.label, opt.mode)],
               onSelect: (next) async {
                 await applyAudioDelayAndHwdec(player!, hwdecMode: next, isTv: true);
                 hwdec = next;

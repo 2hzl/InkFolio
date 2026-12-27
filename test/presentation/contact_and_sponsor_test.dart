@@ -8,6 +8,7 @@ import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/device/device_profile.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/components/hiker_accordion_sidebar.dart';
+import 'package:deepcloud_mobile/presentation/components/hiker_sidebar_community_bar.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/contact_us_dialog.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/contact_us_tile.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/feedback_dialog.dart';
@@ -257,7 +258,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('HikerAccordionSidebar 离线与在线均显示赞赏作者并在第二栏内嵌展示爱发电赞助码（极窄 330px 无溢出）', (tester) async {
+  testWidgets('HikerAccordionSidebar 收口赞赏作者至系统设置，独立 SponsorAuthorPage 在极窄 330px 下仍无溢出', (tester) async {
     CloudAuthService.instance.setSessionForTesting(
       loggedIn: false,
       offlineGuestMode: true,
@@ -288,16 +289,103 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
 
-    final sponsorNav = find.byKey(const ValueKey('sidebar_nav_sponsor'));
-    expect(sponsorNav, findsOneWidget);
-    expect(find.text('赞赏作者'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_nav_sponsor')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar_nav_feedback')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_community_bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_contact_link_qq_channel')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_contact_link_desktop_releases')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_contact_link_seacloud_repo')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_contact_link_telegram')), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.byKey(const ValueKey('sidebar_community_bar'))).dy,
+      lessThanOrEqualTo(
+        tester.getTopLeft(find.byKey(const ValueKey('sidebar_smart_import_btn'))).dy,
+      ),
+    );
+    expect(tester.takeException(), isNull);
 
-    await tester.tap(sponsorNav);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 330,
+            height: 760,
+            child: SponsorAuthorPage(embedded: true),
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.byType(SponsorAuthorPage), findsOneWidget);
     expect(find.text('爱发电赞助码'), findsOneWidget);
     expect(find.byType(Image), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('HikerSidebarCommunityBar 支持四渠道点击跳转、长按复制与窄图标轨收起为弹窗按钮', (tester) async {
+    final launchedUris = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 168,
+            child: HikerSidebarCommunityBar(
+              compact: false,
+              iconOnly: false,
+              isDark: false,
+              launcherOverride: (uri) async {
+                launchedUris.add(uri.toString());
+                return true;
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('sidebar_contact_link_qq_channel')));
+    await tester.tap(find.byKey(const ValueKey('sidebar_contact_link_desktop_releases')));
+    await tester.tap(find.byKey(const ValueKey('sidebar_contact_link_seacloud_repo')));
+    await tester.tap(find.byKey(const ValueKey('sidebar_contact_link_telegram')));
+    await tester.pumpAndSettle();
+
+    expect(launchedUris, [
+      CommunitySupportLinks.qqChannelUrl,
+      CommunitySupportLinks.desktopReleasesUrl,
+      CommunitySupportLinks.seacloudRepoUrl,
+      CommunitySupportLinks.telegramUrl,
+    ]);
+
+    clipboardText = null;
+    await tester.longPress(find.byKey(const ValueKey('sidebar_contact_link_seacloud_repo')));
+    await tester.pumpAndSettle();
+    expect(clipboardText, CommunitySupportLinks.seacloudRepoUrl);
+
+    // 窄图标轨模式收起为单按钮弹出 ContactUsDialog
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 54,
+            child: HikerSidebarCommunityBar(
+              compact: true,
+              iconOnly: true,
+              isDark: false,
+              launcherOverride: (uri) async => true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('sidebar_contact_dialog_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sidebar_contact_dialog_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ContactUsDialog), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

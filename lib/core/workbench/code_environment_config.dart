@@ -151,6 +151,20 @@ class CodeEnvironmentProbe {
     final results = <CodeLanguage, ToolchainProbeResult>{};
     results[CodeLanguage.javascript] = await _probeJs(cfg);
     results[CodeLanguage.html] = _probeHtml();
+    results[CodeLanguage.json] = const ToolchainProbeResult(
+      language: CodeLanguage.json,
+      availableLocally: true,
+      resolvedBinary: '内置 JSON 校验器',
+      versionText: 'RFC 8259',
+      diagnosticNote: '内置 JSON 解析与格式化校验引擎全平台可用',
+    );
+    results[CodeLanguage.markdown] = const ToolchainProbeResult(
+      language: CodeLanguage.markdown,
+      availableLocally: true,
+      resolvedBinary: '内置 Markdown 引擎',
+      versionText: 'GFM-Lite',
+      diagnosticNote: '内置纯 Flutter Markdown 实时预览与结构统计引擎全平台可用',
+    );
     if (!isDesktopPlatform) {
       results[CodeLanguage.python] = const ToolchainProbeResult(
         language: CodeLanguage.python,

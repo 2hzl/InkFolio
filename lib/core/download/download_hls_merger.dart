@@ -53,6 +53,7 @@ class DownloadHlsMerger {
     required String localM3u8Path,
     String? encKeyPath,
     Uint8List? keyIv,
+    int mediaSequence = 0,
     String? initMapPath,
   }) async {
     if (segmentFiles.isEmpty) return null;
@@ -85,7 +86,7 @@ class DownloadHlsMerger {
       }
     }
 
-    // 2. 后台 Isolate 纯 Dart 合并（支持 AES-128-CBC 解密 + init.mp4 头拼接，彻底不阻塞 UI 主线程）
+    // 2. 后台 Isolate 纯 Dart 合并（支持 AES-128-CBC 解密 + mediaSequence 隐式 IV + init.mp4 头拼接）
     final segmentPaths = segmentFiles.map((f) => f.path).toList(growable: false);
     return Isolate.run(
       () => _mergePureDartInBackground(
@@ -94,6 +95,7 @@ class DownloadHlsMerger {
         localM3u8Path: localM3u8Path,
         encKeyPath: encKeyPath,
         keyIv: keyIv,
+        mediaSequence: mediaSequence,
         initMapPath: initMapPath,
       ),
     );
@@ -105,6 +107,7 @@ class DownloadHlsMerger {
     required String localM3u8Path,
     String? encKeyPath,
     Uint8List? keyIv,
+    int mediaSequence = 0,
     String? initMapPath,
   }) {
     Uint8List? keyBytes;
@@ -123,6 +126,7 @@ class DownloadHlsMerger {
         initMapPath != null && initMapPath.isNotEmpty && File(initMapPath).existsSync();
     final outFile = File(p.join(taskDirPath, hasInitMap ? 'media.mp4' : 'media.ts'));
     final raf = outFile.openSync(mode: FileMode.write);
+    var failedDecrypt = false;
     try {
       if (hasInitMap) {
         raf.writeFromSync(File(initMapPath).readAsBytesSync());
@@ -133,7 +137,12 @@ class DownloadHlsMerger {
         var bytes = f.readAsBytesSync();
         if (bytes.isEmpty) continue;
         if (encrypter != null) {
-          bytes = _decryptAes128Cbc(bytes, encrypter, keyIv ?? _seqIv(i));
+          final decrypted = _tryDecryptAes128Cbc(bytes, encrypter, keyIv ?? _seqIv(mediaSequence + i));
+          if (decrypted == null) {
+            failedDecrypt = true;
+            break;
+          }
+          bytes = decrypted;
         }
         raf.writeFromSync(bytes);
       }
@@ -142,6 +151,12 @@ class DownloadHlsMerger {
       raf.closeSync();
     }
 
+    if (failedDecrypt) {
+      try {
+        if (outFile.existsSync()) outFile.deleteSync();
+      } catch (_) {}
+      return null;
+    }
     if (!outFile.existsSync()) return null;
     final outLen = outFile.lengthSync();
     if (outLen <= 0) return null;
@@ -151,7 +166,7 @@ class DownloadHlsMerger {
 
   static Uint8List _seqIv(int seq) {
     final iv = Uint8List(16);
-    var v = seq;
+    var v = seq < 0 ? 0 : seq;
     for (int i = 15; i >= 0 && v > 0; i--) {
       iv[i] = v & 0xff;
       v >>= 8;
@@ -159,7 +174,17 @@ class DownloadHlsMerger {
     return iv;
   }
 
-  static Uint8List _decryptAes128Cbc(
+  static bool _looksLikePlaintextSegment(Uint8List bytes) {
+    if (bytes.length >= 189 && bytes[0] == 0x47 && bytes[188] == 0x47) return true;
+    if (bytes.length >= 8) {
+      final tag = String.fromCharCodes(bytes.sublist(4, 8));
+      if (tag == 'ftyp' || tag == 'moof' || tag == 'styp') return true;
+    }
+    return false;
+  }
+
+  /// AES-128-CBC 解密：解密失败时仅放行已确认明文的 TS/fMP4，否则返回 null 严禁静默写入密文
+  static Uint8List? _tryDecryptAes128Cbc(
     Uint8List cipherBytes,
     enc.Encrypter decrypter,
     Uint8List iv,
@@ -169,7 +194,7 @@ class DownloadHlsMerger {
         decrypter.decryptBytes(enc.Encrypted(cipherBytes), iv: enc.IV(iv)),
       );
     } catch (_) {
-      return cipherBytes;
+      return _looksLikePlaintextSegment(cipherBytes) ? cipherBytes : null;
     }
   }
 

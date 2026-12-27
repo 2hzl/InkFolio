@@ -507,7 +507,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _hideControlsTimer?.cancel(); _iosLandscapeFallbackTimer?.cancel();
     _osdTimer?.cancel();
     _pipRestoreVerifyTimer?.cancel();
-    _stallCheckTimer?.cancel();
+    _stallCheckTimer?.cancel(); PlayerAdaptiveDecodeGovernor.instance.detach(_player);
     _avTrackController.disposeSubscriptions();
     for (final sub in _subscriptions) {
       sub.cancel();

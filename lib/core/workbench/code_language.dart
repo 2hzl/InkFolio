@@ -4,7 +4,9 @@ enum CodeLanguage {
   html,
   python,
   go,
-  java;
+  java,
+  json,
+  markdown;
 
   String get id => switch (this) {
         CodeLanguage.javascript => 'javascript',
@@ -12,6 +14,8 @@ enum CodeLanguage {
         CodeLanguage.python => 'python',
         CodeLanguage.go => 'go',
         CodeLanguage.java => 'java',
+        CodeLanguage.json => 'json',
+        CodeLanguage.markdown => 'markdown',
       };
 
   String get label => switch (this) {
@@ -20,6 +24,8 @@ enum CodeLanguage {
         CodeLanguage.python => 'Python',
         CodeLanguage.go => 'Go',
         CodeLanguage.java => 'Java',
+        CodeLanguage.json => 'JSON',
+        CodeLanguage.markdown => 'Markdown',
       };
 
   String get fileName => switch (this) {
@@ -28,10 +34,31 @@ enum CodeLanguage {
         CodeLanguage.python => 'main.py',
         CodeLanguage.go => 'main.go',
         CodeLanguage.java => 'Main.java',
+        CodeLanguage.json => 'data.json',
+        CodeLanguage.markdown => 'README.md',
       };
 
   bool get hasEmbeddedMobileRuntime =>
-      this == CodeLanguage.javascript || this == CodeLanguage.html;
+      this == CodeLanguage.javascript ||
+      this == CodeLanguage.html ||
+      this == CodeLanguage.json ||
+      this == CodeLanguage.markdown;
+
+  /// 根据文件名后缀推断代码语言
+  static CodeLanguage fromFileName(String name) {
+    final lower = name.trim().toLowerCase();
+    if (lower.endsWith('.html') || lower.endsWith('.htm') || lower.endsWith('.css') || lower.endsWith('.svg')) {
+      return CodeLanguage.html;
+    }
+    if (lower.endsWith('.py')) return CodeLanguage.python;
+    if (lower.endsWith('.go')) return CodeLanguage.go;
+    if (lower.endsWith('.java')) return CodeLanguage.java;
+    if (lower.endsWith('.json')) return CodeLanguage.json;
+    if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.txt')) {
+      return CodeLanguage.markdown;
+    }
+    return CodeLanguage.javascript;
+  }
 
   String get defaultTemplate => switch (this) {
         CodeLanguage.javascript => '''// 运行于内置脚本沙箱（全平台可用）
@@ -114,6 +141,37 @@ func main() {
         System.out.println("Sum 1..10 = " + sum);
     }
 }
+''',
+        CodeLanguage.json => '''{
+  "name": "deepcloud-sandbox",
+  "version": "1.0.0",
+  "description": "本地结构化配置与 JSON Schema 示例",
+  "features": [
+    "multi-file-workspace",
+    "http-debugger",
+    "regex-dom-tester"
+  ],
+  "settings": {
+    "encoding": "UTF-8",
+    "tabSize": 2,
+    "autoSave": true
+  }
+}
+''',
+        CodeLanguage.markdown => '''# DeepCloud 代码工作台
+
+欢迎使用纯净的多文件跨端脚本与文档工作台。
+
+## 核心能力
+- **多文件工作区**：支持新建、重命名、关闭标签与本地文件读写
+- **实时预览**：HTML 页面与 Markdown 文档即改即看
+- **调试工具坞**：内置 `HTTP 调试` 与 `RegExp / CSS / XPath` 测试器
+
+> 所有数据默认保留在本地沙箱中，点击「编译运行」可校验文档结构。
+
+```js
+console.log("Hello from DeepCloud Sandbox!");
+```
 ''',
       };
 }

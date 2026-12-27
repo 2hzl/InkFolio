@@ -227,10 +227,10 @@ class _AudioStagePageState extends State<AudioStagePage> {
             audio.togglePlay();
             return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaPlay) {
-            if (!audio.isPlaying) audio.togglePlay();
+            if (!audio.isPlaying) audio.resume();
             return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaPause) {
-            if (audio.isPlaying) audio.togglePlay();
+            if (audio.isPlaying) audio.pause();
             return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaTrackNext) {
             audio.next();
@@ -239,10 +239,10 @@ class _AudioStagePageState extends State<AudioStagePage> {
             audio.previous();
             return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaFastForward) {
-            audio.seek(audio.position + const Duration(seconds: 10));
+            audio.seekStepSeconds(10);
             return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.mediaRewind) {
-            audio.seek(audio.position - const Duration(seconds: 10));
+            audio.seekStepSeconds(-10);
             return KeyEventResult.handled;
           } else if (key == LogicalKeyboardKey.contextMenu) {
             _openMoreSheet(context, audio, track);

@@ -52,7 +52,9 @@ extension _PlayerTogetherBridgePart on _PlayerPageState {
         _initPlayer(url, inheritPosition: initialPos);
       },
     );
-    _publishActiveVideoToTogether();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _publishActiveVideoToTogether();
+    });
   }
 
   void _disposeTogetherBridge() {

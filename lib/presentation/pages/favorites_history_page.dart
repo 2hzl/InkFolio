@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/browser/browser_dsl_store.dart';
 import '../../core/database/app_database.dart';
 import '../../core/database/history_page.dart';
 import '../../core/history/history_cross_source_service.dart';
@@ -10,6 +11,7 @@ import 'favorites/favorites_grid_tab_view.dart';
 import 'favorites/history_list_tab_view.dart';
 import 'favorites/media_cover_thumbnail.dart';
 import 'favorites/recent_rules_tab_view.dart';
+import 'favorites/web_history_card.dart';
 
 enum _SectionLoadState { loading, loaded, error }
 
@@ -38,6 +40,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   List<({HikerRule rule, int visitedAt})> _recentRules = [];
   List<Map<String, dynamic>> _favorites = [];
   List<Map<String, dynamic>> _history = [];
+  List<BrowserHistoryEntry> _webHistory = [];
   Map<String, Map<String, dynamic>> _latestBySeries = {};
   HistoryCursor? _historyCursor;
   bool _historyHasMore = false;
@@ -142,11 +145,12 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   Future<void> _loadHistorySection() async {
     setState(() => _historyState = _SectionLoadState.loading);
     try {
+      final web = await WebHistorySectionHelper.loadSafe();
       final page = await AppDatabase.instance.getHistoryPage(limit: 50);
       final latest = await AppDatabase.instance.loadLatestBySeries(page.items);
       if (!mounted) return;
       setState(() {
-        _history = page.items; _latestBySeries = latest;
+        _webHistory = web; _history = page.items; _latestBySeries = latest;
         _favorites = MediaCoverThumbnail.backfillFavoriteCovers(_favorites, page.items);
         _historyCursor = page.nextCursor; _historyHasMore = page.hasMore;
         _isLoadingMoreHistory = false; _historyState = _SectionLoadState.loaded;
@@ -267,8 +271,19 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
 
   Future<void> _removeFavorite(String id) async { await AppDatabase.instance.removeFavorite(id); _loadFavoriteSection(); }
 
+  Future<void> _removeWebHistory(BrowserHistoryEntry entry) async {
+    await BrowserDslStore.instance.deleteHistoryItem(entry.id);
+    final web = await WebHistorySectionHelper.loadSafe();
+    if (mounted) setState(() => _webHistory = web);
+  }
+
   Future<void> _clearAllHistory() async {
     final currentRule = _selectedHistoryRule;
+    if (currentRule == HistoryListTabView.webFilterValue) {
+      await BrowserDslStore.instance.clearHistory();
+      if (mounted) setState(() { _webHistory = []; _selectedHistoryRule = '全部'; });
+      return;
+    }
     final isSpecificRule = currentRule != '全部';
 
     final action = await showDialog<String>(
@@ -344,7 +359,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
         IconButton(icon: const Icon(Icons.refresh, size: 19), tooltip: '刷新', onPressed: _loadData, visualDensity: VisualDensity.compact),
         if (_tabController.index == 0 && _recentRules.isNotEmpty)
           IconButton(icon: const Icon(Icons.delete_sweep, size: 19), tooltip: '清空最近小程序', onPressed: _clearAllRecentRules, visualDensity: VisualDensity.compact),
-        if (_tabController.index == 1 && _history.isNotEmpty)
+        if (_tabController.index == 1 && (_history.isNotEmpty || _webHistory.isNotEmpty))
           IconButton(icon: const Icon(Icons.delete_sweep, size: 19), tooltip: '清空足迹', onPressed: _clearAllHistory, visualDensity: VisualDensity.compact),
       ];
 
@@ -394,10 +409,10 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
       tabAlignment: widget.embedded ? TabAlignment.start : null,
       labelStyle: TextStyle(
           fontSize: widget.embedded ? 12 : 14, fontWeight: FontWeight.w600),
-      tabs: [
-        Tab(text: '最近小程序 (${_recentRules.length})'),
-        Tab(text: '播放足迹 (${_filteredHistory.length})'),
-        Tab(text: '我的收藏 (${_favorites.length})'),
+      tabs: const [
+        Tab(text: '最近'),
+        Tab(text: '足迹'),
+        Tab(text: '收藏'),
       ],
     );
 
@@ -419,21 +434,15 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
         _sectionContent(
           label: '播放足迹',
           state: _historyState,
-          hasData: _history.isNotEmpty,
+          hasData: _history.isNotEmpty || _webHistory.isNotEmpty,
           onRetry: _loadHistorySection,
           content: HistoryListTabView(
-            history: _history,
-            historyRules: _historyRules,
-            historyRuleCounts: _historyRuleCounts,
-            displayList: _filteredHistory,
-            selectedHistoryRule: _selectedHistoryRule,
-            rulesByTitle: _rulesByTitle,
-            hasMore: _historyHasMore,
-            isLoadingMore: _isLoadingMoreHistory,
-            onLoadMore: _loadMoreHistory,
+            history: _history, historyRules: _historyRules, historyRuleCounts: _historyRuleCounts,
+            displayList: _filteredHistory, selectedHistoryRule: _selectedHistoryRule, rulesByTitle: _rulesByTitle,
+            hasMore: _historyHasMore, isLoadingMore: _isLoadingMoreHistory, onLoadMore: _loadMoreHistory,
             onSelectHistoryRule: (r) => setState(() => _selectedHistoryRule = r),
-            onOpenHistoryItem: _openHistoryItem,
-            onRemoveHistoryItem: _removeHistoryItem,
+            onOpenHistoryItem: _openHistoryItem, onRemoveHistoryItem: _removeHistoryItem,
+            webHistory: _webHistory, onRemoveWebHistory: _removeWebHistory,
           ),
         ),
         _sectionContent(

@@ -1,15 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:url_launcher/url_launcher.dart';
-import '../../core/agent/agent_models.dart';
-import '../../core/agent/app_command_bus.dart';
-import '../../core/database/app_database.dart';
-import '../../core/dsl/dsl_isolate_executor.dart';
-import '../../core/dsl/dsl_role_dispatcher.dart';
+import '../../core/kernel/browser_debug_bridge.dart';
 import '../../core/kernel/contribution_models.dart';
+import '../../core/kernel/contribution_registry.dart';
+import '../../core/kernel/host_slot_context_hub.dart';
 import '../../core/kernel/player_slot_bridge.dart';
 import '../../core/kernel/slot_mount_models.dart';
 import '../../core/kernel/slot_registry.dart';
@@ -17,7 +13,8 @@ import '../../core/kernel/web_bundle_bridge_dispatcher.dart';
 import '../../core/kernel/web_bundle_permission_store.dart';
 import '../../core/kernel/web_bundle_static_server.dart';
 import '../dsl/dsl_sidebar_panel_host.dart';
-import 'kernel_slot_bar.dart';
+import 'slot_icon_view.dart';
+import 'slot_web_bundle_bridge_factory.dart';
 
 /// 插槽渲染作用域：跟踪嵌套深度（上限 `maxSlotDepth = 2`）与调用链，杜绝 A→B→A 无限套娃
 class SlotRenderScope extends InheritedWidget {
@@ -48,6 +45,7 @@ class SlotCarrierHost extends StatelessWidget {
   final Map<String, dynamic> readOnlyContext;
   final VoidCallback? onOpenHikerRule;
   final VoidCallback? onActionTriggered;
+  final void Function(String eventName, Map<String, dynamic> payload)? onSlotEvent;
   final bool interactive;
   final bool pushSnapshots;
 
@@ -57,6 +55,7 @@ class SlotCarrierHost extends StatelessWidget {
     this.readOnlyContext = const {},
     this.onOpenHikerRule,
     this.onActionTriggered,
+    this.onSlotEvent,
     this.interactive = true,
     this.pushSnapshots = false,
   });
@@ -93,11 +92,15 @@ class SlotCarrierHost extends StatelessWidget {
       SlotCarrier.webBundle => _WebBundleSlotCarrierView(
           descriptor: descriptor,
           readOnlyContext: readOnlyContext,
+          onSlotEvent: onSlotEvent,
           interactive: interactive,
           pushSnapshots: pushSnapshots,
         ),
       SlotCarrier.action => ActionChip(
-          avatar: Icon(KernelSlotBar.resolveSlotIcon(descriptor.icon), size: 16),
+          avatar: SlotIconView(
+            icon: ContributionRegistry.instance.extensions.effectiveIconOf(descriptor),
+            size: 16,
+          ),
           label: Text(descriptor.label.isNotEmpty ? descriptor.label : descriptor.id),
           onPressed: onActionTriggered,
         ),
@@ -123,27 +126,19 @@ class _DslSlotCarrierView extends StatelessWidget {
     final normalized = (targetAppId.isNotEmpty && targetAppId != descriptor.providerId) ||
             (targetEntryPage.isNotEmpty && targetEntryPage != (descriptor.entryPage ?? ''))
         ? ContributedSlotDescriptor(
-            id: descriptor.id,
-            providerId: targetAppId.isNotEmpty ? targetAppId : descriptor.providerId,
-            slot: descriptor.slot,
-            label: descriptor.label,
-            icon: descriptor.icon,
-            when: descriptor.when,
-            order: descriptor.order,
-            action: descriptor.action,
-            actions: descriptor.actions,
-            component: descriptor.component,
+            id: descriptor.id, providerId: targetAppId.isNotEmpty ? targetAppId : descriptor.providerId,
+            slot: descriptor.slot, label: descriptor.label, icon: descriptor.icon,
+            when: descriptor.when, order: descriptor.order, action: descriptor.action,
+            actions: descriptor.actions, component: descriptor.component,
             entryPage: targetEntryPage.isNotEmpty ? targetEntryPage : descriptor.entryPage,
-            carrier: descriptor.carrier,
-            source: descriptor.source,
-            target: descriptor.target,
-            permissions: descriptor.permissions,
+            carrier: descriptor.carrier, source: descriptor.source,
+            target: descriptor.target, permissions: descriptor.permissions,
           )
         : descriptor;
     return DslSidebarPanelHost(
       slot: normalized,
       initialContext: readOnlyContext,
-      subscribePlayerContext: normalized.slot.startsWith('player.'),
+      subscribePlayerContext: HostSlotContextHub.isPlayerDomainSlot(normalized.slot),
     );
   }
 }
@@ -160,7 +155,11 @@ class _HikerSlotCarrierView extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       child: ListTile(
-        leading: Icon(KernelSlotBar.resolveSlotIcon(descriptor.icon), color: theme.colorScheme.primary),
+        leading: SlotIconView(
+          icon: ContributionRegistry.instance.extensions.effectiveIconOf(descriptor),
+          size: 20,
+          color: theme.colorScheme.primary,
+        ),
         title: Text(descriptor.label.isNotEmpty ? descriptor.label : descriptor.providerId),
         subtitle: const Text('已挂载海阔小程序'),
         trailing: const Icon(Icons.chevron_right_rounded),
@@ -173,12 +172,14 @@ class _HikerSlotCarrierView extends StatelessWidget {
 class _WebBundleSlotCarrierView extends StatefulWidget {
   final ContributedSlotDescriptor descriptor;
   final Map<String, dynamic> readOnlyContext;
+  final void Function(String eventName, Map<String, dynamic> payload)? onSlotEvent;
   final bool interactive;
   final bool pushSnapshots;
 
   const _WebBundleSlotCarrierView({
     required this.descriptor,
     required this.readOnlyContext,
+    this.onSlotEvent,
     this.interactive = true,
     this.pushSnapshots = false,
   });
@@ -200,15 +201,17 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
   void initState() {
     super.initState();
     WebBundlePermissionStore.instance.addListener(_onPermissionChanged);
-    if (widget.pushSnapshots) {
-      PlayerSlotBridge.instance.snapshotNotifier.addListener(_pushSnapshotToWeb);
-    }
+    HostSlotContextHub.instance.addListener(_pushContextToWeb);
+    BrowserDebugBridge.instance.addListener(_pushBrowserDebugToWeb);
+    if (widget.pushSnapshots) PlayerSlotBridge.instance.snapshotNotifier.addListener(_pushSnapshotToWeb);
     _mount();
   }
 
   @override
   void dispose() {
     WebBundlePermissionStore.instance.removeListener(_onPermissionChanged);
+    HostSlotContextHub.instance.removeListener(_pushContextToWeb);
+    BrowserDebugBridge.instance.removeListener(_pushBrowserDebugToWeb);
     PlayerSlotBridge.instance.snapshotNotifier.removeListener(_pushSnapshotToWeb);
     _webCtrl = null;
     super.dispose();
@@ -218,20 +221,30 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
   void didUpdateWidget(covariant _WebBundleSlotCarrierView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.pushSnapshots != widget.pushSnapshots) {
-      if (widget.pushSnapshots) {
-        PlayerSlotBridge.instance.snapshotNotifier.addListener(_pushSnapshotToWeb);
-      } else {
-        PlayerSlotBridge.instance.snapshotNotifier.removeListener(_pushSnapshotToWeb);
-      }
+      final n = PlayerSlotBridge.instance.snapshotNotifier;
+      if (widget.pushSnapshots) { n.addListener(_pushSnapshotToWeb); } else { n.removeListener(_pushSnapshotToWeb); }
     }
     final changed = oldWidget.descriptor.providerId != widget.descriptor.providerId ||
         oldWidget.descriptor.target['bundlePath'] != widget.descriptor.target['bundlePath'] ||
         oldWidget.descriptor.target['entryHtml'] != widget.descriptor.target['entryHtml'];
     if (changed) {
-      _entryUrl = null;
-      _error = null;
-      _mount();
+      _entryUrl = null; _error = null; _mount();
+    } else if (_webCtrl != null && _encodeSafe(oldWidget.readOnlyContext) != _encodeSafe(widget.readOnlyContext)) {
+      _pushContextToWeb();
     }
+  }
+
+  String _encodeSafe(Map<String, dynamic> map) {
+    try { return jsonEncode(map); } catch (_) { return '{}'; }
+  }
+
+  Map<String, dynamic> _mergedContext() => {...widget.readOnlyContext, 'host': HostSlotContextHub.instance.buildHostSnapshot()};
+
+  void _pushContextToWeb() {
+    final ctrl = _webCtrl;
+    if (ctrl == null) return;
+    final ctxJson = _encodeSafe(_mergedContext()).replaceAll('\u2028', r'\u2028').replaceAll('\u2029', r'\u2029');
+    ctrl.evaluateJavascript(source: 'window.__mohaiOnContext && window.__mohaiOnContext($ctxJson);');
   }
 
   void _pushSnapshotToWeb() {
@@ -243,13 +256,33 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
     ctrl.evaluateJavascript(source: 'window.__mohaiOnSnapshot && window.__mohaiOnSnapshot($json);');
   }
 
+  void _pushBrowserDebugToWeb() {
+    final ctrl = _webCtrl;
+    if (ctrl == null || !_effectivePerms.contains('browser.debug')) return;
+    final json = _encodeSafe(BrowserDebugBridge.instance.buildStateSnapshot())
+        .replaceAll('\u2028', r'\u2028')
+        .replaceAll('\u2029', r'\u2029');
+    ctrl.evaluateJavascript(source: 'window.__mohaiOnBrowserDebug && window.__mohaiOnBrowserDebug($json);');
+  }
+
   void _onPermissionChanged() {
     if (!mounted) return;
     final pid = widget.descriptor.providerId;
     final declared = widget.descriptor.permissions;
+    final pending = WebBundlePermissionStore.instance.pendingSensitivePermissions(pid, declared);
+    final effective = WebBundlePermissionStore.instance.effectivePermissions(pid, declared);
+    final needStart = !_permsReady && pending.isEmpty && _entryUrl == null;
     setState(() {
-      _effectivePerms = WebBundlePermissionStore.instance.effectivePermissions(pid, declared);
+      _effectivePerms = effective;
+      _pendingPerms = pending;
+      if (pending.isNotEmpty) {
+        _permsReady = false;
+        _entryUrl = null;
+      } else if (needStart) {
+        _permsReady = true;
+      }
     });
+    if (needStart) _startStaticServer();
   }
 
   @override
@@ -330,70 +363,16 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
     }
   }
 
-  WebBundleBridgeDispatcher _buildDispatcher() {
-    return WebBundleBridgeDispatcher(
-      providerId: widget.descriptor.providerId,
-      permissions: _effectivePerms,
-      permissionsProvider: () => _effectivePerms,
-      readOnlyContextProvider: () => widget.readOnlyContext,
-      playerSnapshotProvider: () => PlayerSlotBridge.instance.snapshotNotifier.value.toJson(),
-      themeTokensProvider: () => _themeTokens,
-      storageGet: AppDatabase.instance.getVar,
-      storageSet: AppDatabase.instance.putVar,
-      storageRemove: AppDatabase.instance.clearVar,
-      playerCommand: (command, payload) => PlayerSlotBridge.instance.dispatchCommand(
-        command: command,
-        grantedPermissions: _effectivePerms,
-        payload: payload,
-      ),
-      frameCapturer: ({format = 'image/jpeg', timeoutMs = 3000, maxWidth, quality = 80}) =>
-          PlayerSlotBridge.instance.captureFrame(
-        grantedPermissions: _effectivePerms,
-        format: format,
-        timeoutMs: timeoutMs,
-        maxWidth: maxWidth,
-        quality: quality,
-      ),
-      capabilitiesProvider: () =>
-          PlayerSlotBridge.instance.getCapabilities(grantedPermissions: _effectivePerms),
-      configApplier: (patch) =>
-          PlayerSlotBridge.instance.configure(grantedPermissions: _effectivePerms, patch: patch),
-      roleInvoker: ({
-        required role,
-        required pipeline,
-        required params,
-        required mode,
-        required protocol,
-      }) =>
-          DslRoleDispatcher.executeCallRole(
-        {
-          'op': 'callRole',
-          'role': role,
-          'pipeline': pipeline,
-          'params': params,
-          'mode': mode,
-          if (protocol.isNotEmpty) 'protocol': protocol,
-        },
-        DslIsolateExecutor(),
-        hostAppId: widget.descriptor.providerId,
-        appResolver: DslAppRepository.resolveAppById,
-        cancelToken: CancelToken(),
-        bypassCache: true,
-      ),
-      navigatorInvoker: (tool, args) async {
-        final res = await AppCommandBus.instance.dispatch(
-          AgentInvocation(tool: tool, args: args, channelMode: AgentChannelMode.direct),
-        );
-        return (ok: res.isOk, message: res.message ?? (res.isOk ? 'ok' : (res.errorCode ?? 'error')), data: res.data);
-      },
-      openUrl: (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
-      showToast: (msg) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-        }
-      },
-    );
-  }
+  WebBundleBridgeDispatcher _buildDispatcher() => SlotWebBundleBridgeFactory.build(
+        providerId: widget.descriptor.providerId,
+        permissionsProvider: () => _effectivePerms,
+        readOnlyContextProvider: _mergedContext,
+        themeTokensProvider: () => _themeTokens,
+        isMounted: () => mounted,
+        contextProvider: () => context,
+        slotEventChannelProvider: () => widget.readOnlyContext['__slotEventChannel']?.toString(),
+        onSlotEvent: widget.onSlotEvent,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -455,14 +434,16 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
         final target = action.request.url;
         if (target == null) return NavigationActionPolicy.ALLOW;
         final scheme = target.scheme.toLowerCase();
-        if (scheme == 'about' || scheme == 'data' || scheme == 'blob') {
-          return NavigationActionPolicy.ALLOW;
-        }
-        final sameOrigin = allowedUri != null &&
-            scheme == allowedUri.scheme &&
+        if (scheme == 'about') return NavigationActionPolicy.ALLOW;
+        if (scheme != 'http' && scheme != 'https') return NavigationActionPolicy.CANCEL;
+        if (allowedUri == null) return NavigationActionPolicy.CANCEL;
+        final sameOrigin = scheme == allowedUri.scheme &&
             target.host == allowedUri.host &&
             target.port == allowedUri.port;
-        return sameOrigin ? NavigationActionPolicy.ALLOW : NavigationActionPolicy.CANCEL;
+        final allowedPrefix = allowedUri.pathSegments.take(2).join('/');
+        final targetPrefix = target.pathSegments.take(2).join('/');
+        final sameBundle = sameOrigin && allowedPrefix.isNotEmpty && targetPrefix == allowedPrefix;
+        return sameBundle ? NavigationActionPolicy.ALLOW : NavigationActionPolicy.CANCEL;
       },
       onWebViewCreated: (controller) {
         _webCtrl = controller;
@@ -472,6 +453,8 @@ class _WebBundleSlotCarrierViewState extends State<_WebBundleSlotCarrierView> {
         );
       },
       onLoadStop: (_, __) {
+        _pushContextToWeb();
+        _pushBrowserDebugToWeb();
         if (widget.pushSnapshots) _pushSnapshotToWeb();
       },
     );

@@ -301,7 +301,7 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                   borderRadius: BorderRadius.circular(12),
                   scaleMultiplier: 1.015,
                   onTap: () {
-                    audio.playTrack(track);
+                    audio.playTrack(track, preferredIndex: index);
                     Navigator.of(context).pop();
                   },
                   onLongPress: () => audio.playNext(track),
@@ -415,7 +415,7 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
           borderRadius: BorderRadius.circular(10),
           scaleMultiplier: 1.06,
           onTap: () {
-            audio.playTrack(track);
+            audio.playTrack(track, preferredIndex: index);
             Navigator.of(context).pop();
           },
           builder: (_, isFocused) => Container(

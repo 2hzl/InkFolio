@@ -42,9 +42,7 @@ class DslShellWindowBar extends StatelessWidget {
                 onDoubleTap: WindowService.maximize,
                 child: const SizedBox.expand(),
               ),
-            )
-          else if (enableDragBar)
-            const Spacer(),
+            ),
           if (onOpenRuleDrawer != null)
             Tooltip(
               message: '切换墨海其他小程序',

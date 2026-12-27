@@ -10,8 +10,10 @@ import '../pages/rules/editor/deep_app_studio_guide_dialog.dart';
 import '../pages/rules/hiker_java_settings.dart';
 import '../pages/rules/hiker_rule_editor_page.dart';
 import '../pages/rules/rule_group_dialogs.dart';
+import '../pages/rules/rule_health_check_sheet.dart';
 import '../pages/rules/rule_import_dialog.dart';
 import '../pages/rules/rule_single_share_sheet.dart';
+import '../pages/rules/secret_space_dialog.dart';
 
 /// 侧边栏「我的程序 → 已安装」顶栏右上角竖向三点菜单（替代跳页管理入口）。
 class SidebarAppsMoreMenuButton extends StatelessWidget {
@@ -56,6 +58,14 @@ class SidebarAppsMoreMenuButton extends StatelessWidget {
               );
             } else if (value == 'batch_manage') {
               onEnterBatchMode?.call();
+            } else if (value == 'health_check') {
+              RuleHealthCheckSheet.show(
+                context,
+                rules: allRules,
+                onRulesChanged: onRefreshRules,
+              );
+            } else if (value == 'secret_space') {
+              SecretSpaceDialog.show(context);
             }
           },
           itemBuilder: (_) => [
@@ -83,6 +93,29 @@ class SidebarAppsMoreMenuButton extends StatelessWidget {
                   ],
                 ),
               ),
+            PopupMenuItem<String>(
+              key: const ValueKey('sidebar_apps_menu_health_check'),
+              value: 'health_check',
+              enabled: allRules.isNotEmpty,
+              child: const Row(
+                children: [
+                  Icon(Icons.health_and_safety_outlined, size: 18),
+                  SizedBox(width: 10),
+                  Text('规则失效检测'),
+                ],
+              ),
+            ),
+            const PopupMenuItem<String>(
+              key: ValueKey('sidebar_apps_menu_secret_space'),
+              value: 'secret_space',
+              child: Row(
+                children: [
+                  Icon(Icons.lock_outline_rounded, size: 18),
+                  SizedBox(width: 10),
+                  Text('秘密空间'),
+                ],
+              ),
+            ),
           ],
         ),
       ),

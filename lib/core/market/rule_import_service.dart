@@ -5,6 +5,9 @@ import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
+import '../kit/slot_auto_mount_helper.dart';
+import '../kit/workspace_kit_applier.dart';
+import '../kit/workspace_kit_models.dart';
 import '../sync/cloud_sync_doc_service.dart';
 import '../toolkits/capability_base_registry.dart';
 import '../toolkits/source_pool_share_codec.dart';
@@ -77,6 +80,18 @@ class RuleImportService {
     final text = rawInput.trim();
     if (text.isEmpty) {
       return RuleImportResult(success: false, message: '输入内容为空');
+    }
+
+    final decodedKit = WorkspaceKitCodec.tryDecode(text);
+    if (decodedKit != null) {
+      final res = await WorkspaceKitApplier.apply(decodedKit);
+      changeNotifier.notifyRuleChanged();
+      return RuleImportResult(
+        success: res.ok,
+        rules: const [],
+        message: res.message,
+        warnings: res.warnings,
+      );
     }
 
     final adblock = HikerAdblockTokenParser.parse(text);
@@ -285,6 +300,14 @@ class RuleImportService {
         changedRules: mergedRules,
         syncAllRuleSources: false,
       );
+      String autoMountNote = '';
+      if (mergedRules.isNotEmpty) {
+        final report = await SlotAutoMountHelper.applyPostInstallDefaults(
+          installedProviderIds: mergedRules.map((r) => r.id).toSet(),
+        );
+        final summary = report.buildFriendlySummary();
+        if (summary.isNotEmpty) autoMountNote = '（$summary）';
+      }
 
       // 仅对单条规则导入记录轻量来源引用（显式传入优先，否则仅从单行引用口令自动识别；含密钥 URL 会被内部拦截）
       if (mergedRules.length == 1) {
@@ -310,10 +333,10 @@ class RuleImportService {
       final String summaryMsg;
       if (mergedRules.length == 1 && importedInterfaces.isEmpty) {
         summaryMsg = registeredBases.isNotEmpty
-            ? '成功导入并注册能力底座: ${mergedRules.first.title}$warnSuffix'
-            : '成功导入小程序: ${mergedRules.first.title}$warnSuffix';
+            ? '成功导入并注册能力底座: ${mergedRules.first.title}$autoMountNote$warnSuffix'
+            : '成功导入小程序: ${mergedRules.first.title}$autoMountNote$warnSuffix';
       } else {
-        summaryMsg = '成功批量导入 ${allImported.length} 个规则/接口$warnSuffix';
+        summaryMsg = '成功批量导入 ${allImported.length} 个规则/接口$autoMountNote$warnSuffix';
       }
       return RuleImportResult(
         success: true,
