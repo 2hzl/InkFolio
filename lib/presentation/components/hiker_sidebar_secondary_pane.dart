@@ -53,6 +53,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
   final VoidCallback? onSwitchToManage;
   final VoidCallback? onOpenMarketCapabilities;
   final VoidCallback? onCloseSidebar;
+  final bool showDeveloperSection;
 
   const HikerSidebarSecondaryPane({
     super.key,
@@ -81,6 +82,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
     this.onSwitchToManage,
     this.onOpenMarketCapabilities,
     this.onCloseSidebar,
+    this.showDeveloperSection = false,
   });
 
   @override
@@ -93,6 +95,7 @@ class HikerSidebarSecondaryPane extends StatelessWidget {
           installedChild: _buildAppsExplorer(context, theme, isDark),
           onRefreshRules: onRefreshRules,
           onOpenRule: onLaunchRule,
+          showAllMarketRules: !showDeveloperSection,
         );
       case SidebarNavSection.sources:
       case SidebarNavSection.slots:

@@ -10,12 +10,14 @@ class SidebarAppsTabbedPane extends StatefulWidget {
   final Widget installedChild;
   final VoidCallback onRefreshRules;
   final ValueChanged<HikerRule>? onOpenRule;
+  final bool showAllMarketRules;
 
   const SidebarAppsTabbedPane({
     super.key,
     required this.installedChild,
     required this.onRefreshRules,
     this.onOpenRule,
+    this.showAllMarketRules = true,
   });
 
   @override
@@ -155,7 +157,7 @@ class _SidebarAppsTabbedPaneState extends State<SidebarAppsTabbedPane> {
               ? widget.installedChild
               : MarketPage(
                   embedded: true,
-                  scope: MarketRuleScope.apps,
+                  scope: widget.showAllMarketRules ? MarketRuleScope.all : MarketRuleScope.apps,
                   hidePlazaTab: true,
                   hideSourceConfigButton: true,
                   embeddedTitle: '',

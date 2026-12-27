@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/auth/cloud_auth_service.dart';
+import '../../core/config/workspace_mode_preferences.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/deep_breakpoints.dart';
 import '../../core/device/device_profile.dart';
@@ -78,14 +80,13 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     if (mounted) _loadRules(silent: true);
   }
 
+  bool _shouldHideCapabilities() =>
+      CloudAuthService.instance.isLoggedIn && WorkspaceModePreferences.instance.developerMode;
+
   void _seedFromInitialRules() {
+    final hideCaps = _shouldHideCapabilities();
     final mainRules = SecretSpaceService.instance.filterVisibleRules(
-      widget.initialRules!
-          .where((r) =>
-              r.type != 'rule_interface' &&
-              r.type != 'sub_rule' &&
-              !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))
-          .toList(),
+      widget.initialRules!.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule' && (!hideCaps || !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))).toList(),
     );
     final groups = mainRules.map((r) => (r.group ?? '').trim().isEmpty ? '默认' : r.group!.trim()).toSet().toList();
     _rules = mainRules;
@@ -108,13 +109,9 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     try {
       final rules = await AppDatabase.instance.getAllRuleMetadata();
       final loadWarn = AppDatabase.lastRuleLoadWarning;
+      final hideCaps = _shouldHideCapabilities();
       final mainRules = SecretSpaceService.instance.filterVisibleRules(
-        rules
-            .where((r) =>
-                r.type != 'rule_interface' &&
-                r.type != 'sub_rule' &&
-                !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))
-            .toList(),
+        rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule' && (!hideCaps || !CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r))).toList(),
       );
       final activeId = await AppDatabase.instance.getActiveRuleId();
       final groups = await AppDatabase.instance.getAllRuleGroups();

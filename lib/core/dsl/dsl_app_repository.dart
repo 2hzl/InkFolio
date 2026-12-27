@@ -209,10 +209,8 @@ class DslAppRepository {
               byId[dbPkg.id] = dbPkg;
             }
             final appMap = map['app'] is Map ? Map<String, dynamic>.from(map['app'] as Map) : const <String, dynamic>{};
-            final slots = map['contributes'] is Map ? (map['contributes'] as Map)['slots'] : null;
             final keepInLauncher = appMap['hiddenInLauncher'] == false;
-            final hasSidebar = slots is List && slots.any((s) => s is Map && '${s['slot'] ?? ''}'.trim() == 'sidebar.panel');
-            if (!keepInLauncher && (map['capabilityBase'] == true || appMap['capabilityBase'] == true || appMap['hiddenInLauncher'] == true || hasSidebar)) {
+            if (!keepInLauncher && (map['capabilityBase'] == true || appMap['capabilityBase'] == true || appMap['hiddenInLauncher'] == true)) {
               declaredKeys..add(r.id)..add(dbPkg.id);
             }
           }

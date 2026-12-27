@@ -203,8 +203,11 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
         );
         final effectiveSection =
             resolveEffectiveSidebarSection(_activeSection, visibility);
-        final primaryRules = SecretSpaceService.instance
-            .filterVisibleRules(widget.rules.where(_isPrimaryRule).toList());
+        final primaryRules = SecretSpaceService.instance.filterVisibleRules(
+          widget.rules
+              .where((r) => _isPrimaryRule(r, hideCapabilities: visibility.showDeveloperSection))
+              .toList(),
+        );
         final capabilityCount =
             CapabilityBaseRegistry.instance.buildSnapshots(widget.rules).length;
         final groupOptions = _buildGroupOptions(primaryRules);
@@ -271,6 +274,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             onOpenMarketCapabilities: () =>
                 _selectSection(SidebarNavSection.repo),
             onCloseSidebar: widget.onClose,
+            showDeveloperSection: visibility.showDeveloperSection,
           );
           final Widget activeSecondPane = FeatureGuideAnchor(
             anchorId: FeatureGuideAnchors.sidebarSecondaryPane,

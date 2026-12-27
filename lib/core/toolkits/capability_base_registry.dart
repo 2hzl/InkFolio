@@ -142,14 +142,10 @@ class CapabilityBaseRegistry extends ChangeNotifier {
           if (DeepAppPackage.isValidJson(map)) {
             pkg = DeepAppPackage.fromJson(map);
           }
-          final slots = map['contributes'] is Map ? (map['contributes'] as Map)['slots'] : null;
-          final declaresSidebarPanel = slots is List &&
-              slots.any((s) => s is Map && '${s['slot'] ?? ''}'.trim() == 'sidebar.panel');
           if (map['capabilityBase'] == true ||
               appMap['capabilityBase'] == true ||
               appMap['hiddenInLauncher'] == true ||
-              '${appMap['kind'] ?? ''}'.trim().toLowerCase() == 'capability' ||
-              declaresSidebarPanel) {
+              '${appMap['kind'] ?? ''}'.trim().toLowerCase() == 'capability') {
             declared = true;
           }
         }
@@ -192,11 +188,6 @@ class CapabilityBaseRegistry extends ChangeNotifier {
     if (keys.any(_unhiddenKeys.contains)) return false;
     if (keys.any(_entries.containsKey)) return true;
     if (meta.declaredCapability || keys.any(_declaredKeys.contains)) return true;
-    final sidebarSlots = ContributionRegistry.instance.extensions.resolveSlot('sidebar.panel');
-    for (final slot in sidebarSlots) {
-      final pid = normalizeKey(slot.providerId);
-      if (pid.isNotEmpty && keys.contains(pid)) return true;
-    }
     return false;
   }
 

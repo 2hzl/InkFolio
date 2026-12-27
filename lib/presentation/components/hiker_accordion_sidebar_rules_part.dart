@@ -1,14 +1,14 @@
 part of 'hiker_accordion_sidebar.dart';
 
 extension _HikerSidebarRuleNavigation on _HikerAccordionSidebarState {
-  bool _isPrimaryRule(HikerRule r) {
+  bool _isPrimaryRule(HikerRule r, {bool hideCapabilities = false}) {
     if (r.type == 'rule_interface' || r.type == 'sub_rule') return false;
     if (r.findRule == null &&
         r.sourceJson != null &&
         r.sourceJson!.contains('"type":"rule_interface"')) {
       return false;
     }
-    if (CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r)) return false;
+    if (hideCapabilities && CapabilityBaseRegistry.instance.isHiddenCapabilityRule(r)) return false;
     return true;
   }
 
