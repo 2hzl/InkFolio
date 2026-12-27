@@ -56,80 +56,144 @@ class _AppInfoDialogState extends State<AppInfoDialog> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    return AlertDialog(
+    return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-      contentPadding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
-      title: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.primary.withAlpha(isDark ? 50 : 25),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(Icons.info_outline, color: theme.colorScheme.primary, size: 22),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Text(
-              '应用与设备信息',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 440,
-        child: _loading
-            ? const SizedBox(
-                height: 180,
-                child: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
-              )
-            : Column(
-                mainAxisSize: MainAxisSize.min,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
-                  _buildHeaderBadge(theme, isDark),
-                  const SizedBox(height: 14),
-                  _buildInfoRow('应用版本', _info!.clientVersion),
-                  _buildInfoRow('包名标识', _info!.packageName),
-                  _buildInfoRow('操作系统', '${_info!.osName} ${_info!.osVersion}'),
-                  _buildInfoRow('手机品牌', _info!.deviceBrand),
-                  _buildInfoRow('硬件型号', _info!.deviceModel),
-                  _buildInfoRow('芯片架构', _info!.architecture),
-                  _buildInfoRow('设备性质', _info!.isPhysicalDevice ? '物理真机' : '仿真器 / 虚拟机'),
-                  _buildInfoRow('形态判定', DeviceProfile.describeFormFactor(context)),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withAlpha(isDark ? 50 : 25),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.info_outline, color: theme.colorScheme.primary, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      '应用与设备信息',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                  ),
                 ],
               ),
+              const SizedBox(height: 14),
+              Flexible(
+                child: _loading
+                    ? const SizedBox(
+                        height: 180,
+                        child: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
+                      )
+                    : SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _buildHeaderBadge(theme, isDark),
+                            const SizedBox(height: 14),
+                            _buildInfoRow('应用版本', _info!.clientVersion),
+                            _buildInfoRow('包名标识', _info!.packageName),
+                            _buildInfoRow('操作系统', '${_info!.osName} ${_info!.osVersion}'),
+                            _buildInfoRow('设备品牌', _info!.deviceBrand),
+                            _buildInfoRow('硬件型号', _info!.deviceModel),
+                            _buildInfoRow('芯片架构', _info!.architecture),
+                            _buildInfoRow('设备性质', _info!.isPhysicalDevice ? '物理真机' : '仿真器 / 虚拟机'),
+                            _buildInfoRow('形态判定', DeviceProfile.describeFormFactor(context)),
+                          ],
+                        ),
+                      ),
+              ),
+              const SizedBox(height: 14),
+              Divider(height: 1, color: theme.dividerColor.withAlpha(110)),
+              const SizedBox(height: 12),
+              _buildFooterActions(theme, isDark),
+            ],
+          ),
+        ),
       ),
-      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-      actions: [
-        TextButton.icon(
-          onPressed: () {
-            Navigator.pop(context);
-            PostUpdateChangelogDialog.show(context, clientVersion: _info?.clientVersion);
-          },
-          icon: const Icon(Icons.new_releases_outlined, size: 16),
-          label: const Text('更新日志'),
+    );
+  }
+
+  void _openChangelog() {
+    Navigator.pop(context);
+    PostUpdateChangelogDialog.show(context, clientVersion: _info?.clientVersion);
+  }
+
+  void _openUpdater() {
+    Navigator.pop(context);
+    AppUpdateDialog.show(context);
+  }
+
+  Widget _buildFooterActions(ThemeData theme, bool isDark) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 400) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: _buildCompactAction(theme, isDark, Icons.new_releases_outlined, '更新日志', _openChangelog)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _buildCompactAction(theme, isDark, Icons.system_update_rounded, '检查更新', _openUpdater)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _buildCompactAction(theme, isDark, Icons.copy, '复制全部', _loading ? null : _copyAll)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('完成'),
+              ),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            TextButton.icon(onPressed: _openChangelog, icon: const Icon(Icons.new_releases_outlined, size: 16), label: const Text('更新日志')),
+            TextButton.icon(onPressed: _openUpdater, icon: const Icon(Icons.system_update_rounded, size: 16), label: const Text('检查更新')),
+            TextButton.icon(onPressed: _loading ? null : _copyAll, icon: const Icon(Icons.copy, size: 16), label: const Text('复制全部')),
+            const Spacer(),
+            FilledButton(onPressed: () => Navigator.pop(context), child: const Text('完成')),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildCompactAction(ThemeData theme, bool isDark, IconData icon, String label, VoidCallback? onTap) {
+    final fg = onTap == null ? theme.disabledColor : theme.colorScheme.primary;
+    return Material(
+      color: isDark ? Colors.white.withAlpha(12) : theme.colorScheme.primary.withAlpha(14),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 17, color: fg),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: fg),
+              ),
+            ],
+          ),
         ),
-        TextButton.icon(
-          onPressed: () {
-            Navigator.pop(context);
-            AppUpdateDialog.show(context);
-          },
-          icon: const Icon(Icons.system_update_rounded, size: 16),
-          label: const Text('检查更新'),
-        ),
-        TextButton.icon(
-          onPressed: _loading ? null : _copyAll,
-          icon: const Icon(Icons.copy, size: 16),
-          label: const Text('复制全部'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('完成'),
-        ),
-      ],
+      ),
     );
   }
 

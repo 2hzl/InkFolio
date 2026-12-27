@@ -193,12 +193,12 @@ class AppDeviceInfoService {
     return trimmed.length <= 4 ? trimmed.toUpperCase() : trimmed[0].toUpperCase() + trimmed.substring(1);
   }
 
-  /// 格式化 Windows 版本描述
+  /// 格式化 Windows 版本描述（不含重复的 Windows 前缀，由 osName 统一拼接）
   String _formatWindowsVersion(WindowsDeviceInfo info) {
     final build = info.buildNumber;
     final isWin11 = build >= 22000;
-    final name = isWin11 ? 'Windows 11' : 'Windows 10';
-    return '$name ($build)';
+    final num = isWin11 ? '11' : '10';
+    return '$num ($build)';
   }
 }
 
