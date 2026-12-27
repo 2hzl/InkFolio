@@ -36,21 +36,21 @@ class MirrorProbeResult {
 class ReleaseMirror {
   ReleaseMirror._();
 
-  static const String defaultMirrorPrefix = 'https://ghfast.top/';
+  static const String defaultMirrorPrefix = 'https://ghproxy.net/';
 
   static const List<ReleaseMirrorPreset> presets = [
-    ReleaseMirrorPreset(
-      id: 'ghfast',
-      name: 'GHFast 极速镜像',
-      prefix: 'https://ghfast.top/',
-      description: '多 CDN 节点加速分发，国内下载 Release 安装包优先推荐',
-      isRecommended: true,
-    ),
     ReleaseMirrorPreset(
       id: 'ghproxy',
       name: 'GHProxy 经典镜像',
       prefix: 'https://ghproxy.net/',
-      description: '老牌稳定开源反代节点，适合跨平台安装包高速拉取',
+      description: '老牌稳定开源反代节点，国内下载 Release 安装包优先推荐',
+      isRecommended: true,
+    ),
+    ReleaseMirrorPreset(
+      id: 'ghfast',
+      name: 'GHFast 极速镜像',
+      prefix: 'https://ghfast.top/',
+      description: '多 CDN 节点加速分发，适合主节点繁忙时备用',
     ),
     ReleaseMirrorPreset(
       id: 'gitmirror',
@@ -125,6 +125,21 @@ class ReleaseMirror {
     for (final p in presets) {
       addIfNonEmpty(p.prefix);
     }
+    return out;
+  }
+
+  /// 生成下载故障转移候选列表（保留首选，空串表示直连兜底）
+  static List<String> downloadCandidatePrefixes([String? preferred]) {
+    final out = <String>[];
+    void add(String raw) {
+      final norm = normalizePrefix(raw);
+      if (!out.contains(norm)) out.add(norm);
+    }
+    if (preferred != null) add(preferred);
+    for (final prefix in candidatePrefixes(preferred)) {
+      add(prefix);
+    }
+    add('');
     return out;
   }
 

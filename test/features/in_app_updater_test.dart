@@ -352,6 +352,75 @@ void main() {
     expect(captured?.headers['Cache-Control'], 'no-cache, no-store');
     expect(captured?.headers['Pragma'], 'no-cache');
   });
+
+  test('downloadAsset 首选镜像失败时自动切换可用节点，且默认镜像为 ghproxy.net', () async {
+    expect(ReleaseMirror.defaultMirrorPrefix, 'https://ghproxy.net/');
+    final payload = Uint8List.fromList(List<int>.generate(4 * 1024, (i) => i % 251));
+    final attempted = <String>[];
+    final mockDio = Dio()
+      ..httpClientAdapter = _FailFirstAdapter(
+        bytes: payload,
+        onAttempt: attempted.add,
+        failPrefix: 'https://ghfast.top/',
+      );
+    final tempDir = await Directory.systemTemp.createTemp('inkfolio_failover_test_');
+    try {
+      const asset = ReleaseAsset(
+        name: 'MoHai-x64-v1.1.1+8040.exe',
+        downloadUrl: 'https://github.com/Mowen559/InkFolio/releases/download/v1.1.1%2B8040/MoHai-x64-v1.1.1+8040.exe',
+        sizeBytes: 4 * 1024,
+        platform: ReleasePlatform.windows,
+      );
+      final saved = await AppUpdateService.instance.downloadAsset(
+        asset: asset,
+        mirrorPrefix: 'https://ghfast.top/',
+        saveDirOverride: tempDir.path,
+        customDio: mockDio,
+        onProgress: (_) {},
+      );
+      expect(await File(saved).exists(), isTrue);
+      expect(attempted.length, 2);
+      expect(attempted.first, startsWith('https://ghfast.top/'));
+      expect(attempted.last, startsWith('https://ghproxy.net/'));
+    } finally {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    }
+  });
+
+  test('AppUpdateDialog.cleanNotes 正确剥离加粗标记且不输出字面量 \$1', () {
+    expect(
+      AppUpdateDialog.cleanNotes('## 墨海云笈\n- **应用安装名**：墨海云笈'),
+      '墨海云笈\n- 应用安装名：墨海云笈',
+    );
+  });
+}
+
+class _FailFirstAdapter implements HttpClientAdapter {
+  final Uint8List bytes;
+  final void Function(String url) onAttempt;
+  final String failPrefix;
+  _FailFirstAdapter({required this.bytes, required this.onAttempt, required this.failPrefix});
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final url = options.uri.toString();
+    onAttempt(url);
+    if (url.startsWith(failPrefix)) {
+      throw DioException(requestOptions: options, type: DioExceptionType.connectionError, message: 'TLS failed');
+    }
+    return ResponseBody(
+      Stream<Uint8List>.value(bytes),
+      200,
+      headers: {Headers.contentLengthHeader: ['${bytes.length}']},
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _FakeHeadAdapter implements HttpClientAdapter {

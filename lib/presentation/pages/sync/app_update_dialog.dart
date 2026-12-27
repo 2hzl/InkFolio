@@ -21,6 +21,12 @@ class AppUpdateDialog extends StatefulWidget {
     );
   }
 
+  /// 清理 Release Notes 的 Markdown 标题与加粗标记（避免 Dart `replaceAll` 输出字面量 `$1`）
+  static String cleanNotes(String raw) => raw
+      .replaceAll(RegExp(r'^#{1,6}\s*', multiLine: true), '')
+      .replaceAllMapped(RegExp(r'\*\*([^*]+)\*\*'), (m) => m.group(1) ?? '')
+      .trim();
+
   @override
   State<AppUpdateDialog> createState() => _AppUpdateDialogState();
 }
@@ -143,11 +149,6 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     );
   }
 
-  String _cleanNotes(String raw) => raw
-      .replaceAll(RegExp(r'^#{1,6}\s*', multiLine: true), '')
-      .replaceAll(RegExp(r'\*\*([^*]+)\*\*'), r'$1')
-      .trim();
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -251,7 +252,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     }
     final res = _checkResult;
     if (res == null) return const SizedBox.shrink();
-    final cleanedNotes = _cleanNotes(res.release.releaseNotes);
+    final cleanedNotes = AppUpdateDialog.cleanNotes(res.release.releaseNotes);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

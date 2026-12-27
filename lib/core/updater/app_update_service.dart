@@ -338,7 +338,7 @@ class AppUpdateService {
     }
   }
 
-  /// 借助当前加速镜像流式下载指定平台安装包并校验 SHA-256
+  /// 借助当前加速镜像流式下载指定平台安装包并校验 SHA-256（失败自动切换备用镜像/直连）
   Future<String> downloadAsset({
     required ReleaseAsset asset,
     String? mirrorPrefix,
@@ -349,50 +349,52 @@ class AppUpdateService {
   }) async {
     final client = customDio ?? _dio;
     final effectiveMirror = mirrorPrefix ?? AppSettings.instance.updateMirrorPrefix;
-    final targetUrl = ReleaseMirror.applyMirror(asset.downloadUrl, effectiveMirror);
     final targetPath = await resolveTargetFilePath(asset.name, saveDirOverride: saveDirOverride);
-    final partPath = '$targetPath.part';
-
+    final partFile = File('$targetPath.part');
     await ReleaseChecksums.cleanupStaleUpdates(Directory(p.dirname(targetPath)), keepFileName: asset.name);
-    final partFile = File(partPath);
-    if (await partFile.exists()) await partFile.delete();
-
-    final sw = Stopwatch()..start();
-    var lastReportMs = 0;
-
-    try {
-      await client.download(
-        targetUrl,
-        partPath,
-        cancelToken: cancelToken,
-        deleteOnError: true,
-        options: Options(receiveTimeout: const Duration(minutes: 10), followRedirects: true),
-        onReceiveProgress: (received, total) {
-          final nowMs = sw.elapsedMilliseconds;
-          if (nowMs - lastReportMs >= 120 || (total > 0 && received >= total)) {
-            lastReportMs = nowMs;
-            final sec = nowMs / 1000.0;
-            onProgress(DownloadProgress(
-              receivedBytes: received,
-              totalBytes: total > 0 ? total : asset.sizeBytes,
-              bytesPerSecond: sec > 0 ? received / sec : 0.0,
-            ));
-          }
-        },
-      );
-      await _verifyDownloadedPart(partFile, asset.sha256);
-      final targetFile = File(targetPath);
-      if (await targetFile.exists()) await targetFile.delete();
-      await partFile.rename(targetPath);
-      return targetPath;
-    } catch (e) {
-      if (await partFile.exists()) {
-        try {
-          await partFile.delete();
-        } catch (_) {}
+    Object? lastError;
+    for (final prefix in ReleaseMirror.downloadCandidatePrefixes(effectiveMirror)) {
+      final targetUrl = ReleaseMirror.applyMirror(asset.downloadUrl, prefix);
+      if (await partFile.exists()) await partFile.delete();
+      final sw = Stopwatch()..start();
+      var lastReportMs = 0;
+      try {
+        await client.download(
+          targetUrl,
+          partFile.path,
+          cancelToken: cancelToken,
+          deleteOnError: true,
+          options: Options(receiveTimeout: const Duration(minutes: 10), followRedirects: true),
+          onReceiveProgress: (received, total) {
+            final nowMs = sw.elapsedMilliseconds;
+            if (nowMs - lastReportMs >= 120 || (total > 0 && received >= total)) {
+              lastReportMs = nowMs;
+              onProgress(DownloadProgress(
+                receivedBytes: received,
+                totalBytes: total > 0 ? total : asset.sizeBytes,
+                bytesPerSecond: nowMs > 0 ? received / (nowMs / 1000.0) : 0.0,
+              ));
+            }
+          },
+        );
+        await _verifyDownloadedPart(partFile, asset.sha256);
+        final targetFile = File(targetPath);
+        if (await targetFile.exists()) await targetFile.delete();
+        await partFile.rename(targetPath);
+        return targetPath;
+      } catch (e) {
+        if (await partFile.exists()) {
+          try {
+            await partFile.delete();
+          } catch (_) {}
+        }
+        if ((e is DioException && e.type == DioExceptionType.cancel) || (cancelToken?.isCancelled ?? false)) {
+          rethrow;
+        }
+        lastError = e;
       }
-      rethrow;
     }
+    throw lastError ?? Exception('下载失败，所有镜像节点均不可用');
   }
 
   Future<void> _verifyDownloadedPart(File partFile, String? expectedSha256) async {
