@@ -46,7 +46,7 @@ on:
         type: boolean
         default: false
       ios_node_asset_url:
-        description: 'NodeMobile-iphoneos.tar.gz 下载地址（留空则读取仓库变量 IOS_NODE_ASSET_URL）'
+        description: 'NodeMobile-iphoneos.tar.gz 或 nodejs-mobile-*-ios.zip 下载地址（留空则读取仓库变量 IOS_NODE_ASSET_URL）'
         required: false
         default: ''
 
@@ -271,13 +271,23 @@ jobs:
         shell: bash
         run: |
           mkdir -p ios/Frameworks/NodeMobile
-          curl -fL --retry 2 "${ASSET_URL}" -o "${RUNNER_TEMP}/ios-node.tar.gz"
-          tar -xzf "${RUNNER_TEMP}/ios-node.tar.gz" -C ios/Frameworks/NodeMobile
-          NODE_FW="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 3 -name 'NodeMobile.framework' -type d | head -n 1)"
+          NODE_ARCHIVE="${RUNNER_TEMP}/ios-node-archive"
+          curl -fL --retry 2 "${ASSET_URL}" -o "${NODE_ARCHIVE}"
+          case "${ASSET_URL%%\?*}" in
+            *.zip) unzip -q "${NODE_ARCHIVE}" -d ios/Frameworks/NodeMobile ;;
+            *) tar -xzf "${NODE_ARCHIVE}" -C ios/Frameworks/NodeMobile ;;
+          esac
+          NODE_FW="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 5 -name 'NodeMobile.framework' -type d | grep -v -i 'simulator' | grep -i 'ios-arm64' | head -n 1 || true)"
           if [ -z "${NODE_FW}" ]; then
-            echo "::error::NodeMobile.framework not found in archive"
+            NODE_FW="$(find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 5 -name 'NodeMobile.framework' -type d | grep -v -i 'simulator' | head -n 1 || true)"
+          fi
+          if [ -z "${NODE_FW}" ]; then
+            echo "::error::NodeMobile.framework (device ios-arm64) not found in archive"
+            find "${GITHUB_WORKSPACE}/ios/Frameworks/NodeMobile" -maxdepth 5 || true
             exit 1
           fi
+          echo "Selected NodeMobile.framework: ${NODE_FW}"
+          nm -gU "${NODE_FW}/NodeMobile" | grep -q 'node_start' || { echo "::error::NodeMobile.framework 缺少 node_start 导出符号"; exit 1; }
           echo "IOS_NODE_ENABLED=true" >> "$GITHUB_ENV"
           echo "NODE_FW=${NODE_FW}" >> "$GITHUB_ENV"
 
