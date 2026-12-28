@@ -196,6 +196,14 @@ class VideoPipManager extends ChangeNotifier {
         isInSystemPip.value = false;
         systemPipDismissedTick.value = systemPipDismissedTick.value + 1;
         notifyListeners();
+      } else if (call.method == 'onSystemPipAction' && hasActivePip) {
+        final cmd = call.arguments as String?;
+        if (cmd == 'pause') {
+          unawaited(pausePip());
+        } else if (cmd == 'play') {
+          final s = _session;
+          if (s != null && !s.player.state.playing) unawaited(togglePlayPause());
+        }
       }
     });
   }
@@ -367,6 +375,8 @@ class VideoPipManager extends ChangeNotifier {
     required bool hasPlaybackError,
     required bool isPlaying,
     String? title,
+    bool? canPrev,
+    bool? canNext,
   }) async {
     final allow = SystemPipReadiness.shouldAllowAutoPip(
       embeddedMode: embeddedMode,
@@ -379,7 +389,7 @@ class VideoPipManager extends ChangeNotifier {
     );
     await setAutoPipOnLeave(allow);
     if (allow || isInSystemPip.value) {
-      await updateKeepaliveMeta(title: title, isPlaying: isPlaying);
+      await updateKeepaliveMeta(title: title, isPlaying: isPlaying, canPrev: canPrev, canNext: canNext);
     }
   }
 
@@ -395,16 +405,23 @@ class VideoPipManager extends ChangeNotifier {
     debugInvokeOverride = null;
   }
 
-  /// 同步当前标题与播放态至 Android 前台保活通知（带去重，避免频繁跨通道调用）
-  Future<void> updateKeepaliveMeta({String? title, required bool isPlaying}) async {
+  /// 同步当前标题、播放态与选集可用态至 Android 系统画中画及前台保活通知（带去重）
+  Future<void> updateKeepaliveMeta({
+    String? title,
+    required bool isPlaying,
+    bool? canPrev,
+    bool? canNext,
+  }) async {
     if (debugInvokeOverride == null && (kIsWeb || !Platform.isAndroid)) return;
     final cleanTitle = (title ?? session?.title ?? '').trim();
-    final key = '$cleanTitle|$isPlaying';
+    final key = '$cleanTitle|$isPlaying|${canPrev ?? ''}|${canNext ?? ''}';
     if (_lastMetaKey == key) return;
     _lastMetaKey = key;
     final args = <String, dynamic>{
       if (cleanTitle.isNotEmpty) 'title': cleanTitle,
       'isPlaying': isPlaying,
+      if (canPrev != null) 'canPrev': canPrev,
+      if (canNext != null) 'canNext': canNext,
     };
     try {
       if (debugInvokeOverride != null) {

@@ -30,6 +30,9 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
         resolvingSource: _resolvingSource,
         hasPlaybackError: _playbackError != null,
         isPlaying: _isPlaying,
+        title: _displayFullTitle,
+        canPrev: _currentEpIndex > 0,
+        canNext: _episodes != null && _currentEpIndex + 1 < _episodes!.length,
       ),
     );
   }
@@ -53,7 +56,9 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
     final nowInPip = VideoPipManager.instance.isInSystemPip.value;
     if (!wasInPip && nowInPip) {
       _desiredPlayingBeforeBackground = _isPlaying || !_hasRenderedFirstFrame;
+      _stallWatchdog.notifySurfaceRebind();
     } else if (wasInPip && !nowInPip) {
+      _stallWatchdog.notifySurfaceRebind();
       if (_position.inSeconds >= 3) {
         _pipRestoreGuard.arm(_position, wasPlaying: _isPlaying);
         _schedulePipContinuityCheck(wasPlaying: _isPlaying);
@@ -110,6 +115,7 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
       _mutateState(() => _inSystemPip = realPip);
     }
     if (realPip) return;
+    _stallWatchdog.notifySurfaceRebind();
 
     if (_wasBackgroundedBeforeFirstFrame &&
         !_hasRenderedFirstFrame &&
