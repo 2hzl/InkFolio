@@ -557,8 +557,9 @@ jobs:
           INC_PATH="$(dirname "${LIB_PATH}")/Headers"
           [ -n "${LIB_PATH}" ] || { echo "::error::libTVAppleRuntime.a not found"; exit 1; }
           cat >> ios/Flutter/Release.xcconfig <<EOF
-          OTHER_LDFLAGS = \$(inherited) -force_load "${LIB_PATH}" -lc++ -lz -liconv -framework CoreFoundation -framework Foundation -framework Security -framework SystemConfiguration
+          OTHER_LDFLAGS = \$(inherited) -force_load "${LIB_PATH}" -Wl,-u,_TVAppleRuntimeRequest -Wl,-u,_TVAppleRuntimeTrimIfStarted -Wl,-export_dynamic -lc++ -lz -liconv -framework CoreFoundation -framework Foundation -framework Security -framework SystemConfiguration
           HEADER_SEARCH_PATHS = \$(inherited) "${INC_PATH}"
+          DEAD_CODE_STRIPPING = NO
           EOF
           echo "APPLE_JVM_ENABLED=true" >> "$GITHUB_ENV"
 
@@ -609,7 +610,7 @@ jobs:
             cp -r ios/Frameworks/AppleRuntime/Resources/* "${APP_DST}/"
             test -f "${APP_DST}/lib/lib/modules" && test -f "${APP_DST}/JavaHost/apple-bootstrap.jar" || { echo "::error::Zero JVM 资源不完整"; exit 1; }
             nm -gU "${APP_DST}/Runner" > "${RUNNER_TEMP}/runner_syms.txt"
-            grep -q 'TVAppleRuntimeRequest' "${RUNNER_TEMP}/runner_syms.txt" || { echo "::error::TVAppleRuntimeRequest 符号未保留"; exit 1; }
+            grep -q 'TVAppleRuntimeRequest' "${RUNNER_TEMP}/runner_syms.txt" && grep -q 'TVAppleRuntimeTrimIfStarted' "${RUNNER_TEMP}/runner_syms.txt" || { echo "::error::TVAppleRuntime 导出符号未保留"; exit 1; }
             INJECTED=$((INJECTED + 1))
           fi
           if [ "${IOS_NODE_ENABLED:-false}" = "true" ] && [ -n "${NODE_FW:-}" ]; then
