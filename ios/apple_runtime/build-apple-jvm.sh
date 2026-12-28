@@ -67,13 +67,22 @@ SYSROOT="$(xcrun --sdk "$SDK" --show-sdk-path)"
 SUPPORT="$WORK/support/support"
 FFI="$WORK/libffi-$TARGET-3.4.8/install"
 
+CLANG_BIN="$(xcrun --sdk "$SDK" --find clang)"
+CLANGXX_BIN="$(xcrun --sdk "$SDK" --find clang++)"
+
 cd "$SOURCE"
 sh configure --with-conf-name="$CONF" --disable-warnings-as-errors \
   --openjdk-target=aarch64-macos-ios --with-jvm-variants=zero --with-boot-jdk="$BOOT" \
   --with-libffi-include="$FFI/include" --with-libffi-lib="$FFI/lib" \
   --with-cups-include="$SUPPORT/cups-2.3.6" --with-sysroot="$SYSROOT" \
   --with-extra-cflags="$MINIMUM" --with-extra-cxxflags="$MINIMUM" --with-extra-ldflags="$MINIMUM" \
-  || { echo "--- configure failed: tail config.log ---" >&2; tail -n 120 config.log >&2 || true; exit 1; }
+  CPP="$CLANG_BIN -E $MINIMUM -isysroot $SYSROOT" \
+  CXXCPP="$CLANGXX_BIN -E $MINIMUM -isysroot $SYSROOT" \
+  || {
+    echo "--- configure failed: relevant config.log lines ---" >&2
+    grep -n -C 2 -E "error:|clang -E|cpp -E|failed program" config.log | tail -n 120 >&2 || true
+    exit 1
+  }
 
 make CONF="$CONF" JOBS="${JOBS:-4}" hotspot-static-libs java.base-static-libs java.management-static-libs
 make CONF="$CONF" JOBS="${JOBS:-4}" java.management-java java.logging-java java.naming-java \
