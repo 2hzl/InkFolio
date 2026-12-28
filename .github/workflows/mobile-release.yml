@@ -26,8 +26,12 @@ on:
         description: '构建 Android Universal 通用 APK'
         type: boolean
         default: false
-      build_android_tv:
-        description: '构建 Android TV 专用 APK（智能电视 / 电视盒子）'
+      build_android_tv_arm64:
+        description: '构建 Android TV arm64-v8a 专用 APK（新款智能电视 / 盒子，推荐）'
+        type: boolean
+        default: false
+      build_android_tv_armv7:
+        description: '构建 Android TV armeabi-v7a 专用 APK（老款 32 位电视盒子）'
         type: boolean
         default: false
       build_windows_exe:
@@ -87,7 +91,8 @@ jobs:
       build_android_arm64: ${{ steps.meta.outputs.build_android_arm64 }}
       build_android_armv7: ${{ steps.meta.outputs.build_android_armv7 }}
       build_android_universal: ${{ steps.meta.outputs.build_android_universal }}
-      build_android_tv: ${{ steps.meta.outputs.build_android_tv }}
+      build_android_tv_arm64: ${{ steps.meta.outputs.build_android_tv_arm64 }}
+      build_android_tv_armv7: ${{ steps.meta.outputs.build_android_tv_armv7 }}
       build_windows: ${{ steps.meta.outputs.build_windows }}
       build_windows_exe: ${{ steps.meta.outputs.build_windows_exe }}
       build_windows_zip: ${{ steps.meta.outputs.build_windows_zip }}
@@ -124,7 +129,8 @@ jobs:
             B_AND_ARM64="${{ github.event.inputs.build_android_arm64 }}"
             B_AND_ARMV7="${{ github.event.inputs.build_android_armv7 }}"
             B_AND_UNI="${{ github.event.inputs.build_android_universal }}"
-            B_AND_TV="${{ github.event.inputs.build_android_tv }}"
+            B_AND_TV_ARM64="${{ github.event.inputs.build_android_tv_arm64 }}"
+            B_AND_TV_ARMV7="${{ github.event.inputs.build_android_tv_armv7 }}"
             B_WIN_EXE="${{ github.event.inputs.build_windows_exe }}"
             B_WIN_ZIP="${{ github.event.inputs.build_windows_zip }}"
             B_MAC_DMG="${{ github.event.inputs.build_macos_dmg }}"
@@ -140,7 +146,8 @@ jobs:
             B_AND_ARM64="true"
             B_AND_ARMV7="true"
             B_AND_UNI="true"
-            B_AND_TV="true"
+            B_AND_TV_ARM64="true"
+            B_AND_TV_ARMV7="true"
             B_WIN_EXE="true"
             B_WIN_ZIP="true"
             B_MAC_DMG="true"
@@ -151,7 +158,7 @@ jobs:
             SYNC_SC="false"
           fi
           B_AND="false"
-          if [ "$B_AND_ARM64" = "true" ] || [ "$B_AND_ARMV7" = "true" ] || [ "$B_AND_UNI" = "true" ] || [ "$B_AND_TV" = "true" ]; then
+          if [ "$B_AND_ARM64" = "true" ] || [ "$B_AND_ARMV7" = "true" ] || [ "$B_AND_UNI" = "true" ] || [ "$B_AND_TV_ARM64" = "true" ] || [ "$B_AND_TV_ARMV7" = "true" ]; then
             B_AND="true"
           fi
           B_WIN="false"
@@ -182,7 +189,8 @@ jobs:
             echo "build_android_arm64=${B_AND_ARM64}"
             echo "build_android_armv7=${B_AND_ARMV7}"
             echo "build_android_universal=${B_AND_UNI}"
-            echo "build_android_tv=${B_AND_TV}"
+            echo "build_android_tv_arm64=${B_AND_TV_ARM64}"
+            echo "build_android_tv_armv7=${B_AND_TV_ARMV7}"
             echo "build_windows=${B_WIN}"
             echo "build_windows_exe=${B_WIN_EXE}"
             echo "build_windows_zip=${B_WIN_ZIP}"
@@ -199,7 +207,7 @@ jobs:
           if [ -n "$BASE_VER" ] && [ -n "$TAG_CORE" ] && [ "$TAG_CORE" != "$BASE_VER" ]; then
             echo "::warning::构建标签版本前缀 (${TAG_CORE}) 与 pubspec.yaml 基线 (${BASE_VER}) 不一致！常规小版本/自构建请尽量保持 '+' 前版本号不变，仅递增 '+' 后的构建号。"
           fi
-          echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}, Android=(arm64:${B_AND_ARM64},armv7:${B_AND_ARMV7},uni:${B_AND_UNI},tv:${B_AND_TV}), Win=(exe:${B_WIN_EXE},zip:${B_WIN_ZIP}), Mac=(dmg:${B_MAC_DMG},zip:${B_MAC_ZIP},runner:${MAC_RUNNER}), iOS=${B_IOS}, OHOS=${B_OHOS}"
+          echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}, Android=(arm64:${B_AND_ARM64},armv7:${B_AND_ARMV7},uni:${B_AND_UNI},tv64:${B_AND_TV_ARM64},tv32:${B_AND_TV_ARMV7}), Win=(exe:${B_WIN_EXE},zip:${B_WIN_ZIP}), Mac=(dmg:${B_MAC_DMG},zip:${B_MAC_ZIP},runner:${MAC_RUNNER}), iOS=${B_IOS}, OHOS=${B_OHOS}"
 
   # =========================================================================
   # 1. Android 端稳定编译（正式统一签名 + 独立裸 APK，严禁打包为压缩包）
@@ -300,9 +308,28 @@ jobs:
           mkdir -p dist-android-universal
           cp build/app/outputs/flutter-apk/app-release.apk "dist-android-universal/MoHai-universal-${{ needs.prepare.outputs.tag }}.apk"
 
-      - name: Build Android TV Universal APK (Release)
-        if: ${{ needs.prepare.outputs.build_android_tv == 'true' }}
-        run: flutter build apk --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }} --android-project-arg tv=true
+      - name: Build Android TV Split-ABI APKs (Release)
+        if: ${{ needs.prepare.outputs.build_android_tv_arm64 == 'true' || needs.prepare.outputs.build_android_tv_armv7 == 'true' }}
+        shell: bash
+        run: |
+          TV_PLATFORMS=()
+          if [ "${{ needs.prepare.outputs.build_android_tv_armv7 }}" = "true" ]; then
+            TV_PLATFORMS+=("android-arm")
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_tv_arm64 }}" = "true" ]; then
+            TV_PLATFORMS+=("android-arm64")
+          fi
+          TV_TARGET_ARG=$(IFS=,; echo "${TV_PLATFORMS[*]}")
+          echo "Building TV split-per-abi for: ${TV_TARGET_ARG}"
+          flutter build apk --split-per-abi --target-platform "${TV_TARGET_ARG}" --release --android-project-arg tv=true --dart-define=DEEPCLOUD_TV_BUILD=true --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
+          if [ "${{ needs.prepare.outputs.build_android_tv_arm64 }}" = "true" ]; then
+            mkdir -p dist-android-tv-arm64
+            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-tv-arm64/MoHai-TV-arm64-v8a-${{ needs.prepare.outputs.tag }}.apk"
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_tv_armv7 }}" = "true" ]; then
+            mkdir -p dist-android-tv-armv7
+            cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-tv-armv7/MoHai-TV-armeabi-v7a-${{ needs.prepare.outputs.tag }}.apk"
+          fi
 
       - name: Verify APK Signature & Rename Direct APKs
         shell: bash
@@ -323,10 +350,19 @@ jobs:
           if [ "${{ needs.prepare.outputs.build_android_universal }}" = "true" ]; then
             APKS+=("dist-android-universal/MoHai-universal-${TAG}.apk")
           fi
-          if [ "${{ needs.prepare.outputs.build_android_tv }}" = "true" ]; then
-            mkdir -p dist-android-tv
-            cp build/app/outputs/flutter-apk/app-release.apk "dist-android-tv/MoHai-TV-universal-${TAG}.apk"
-            APKS+=("dist-android-tv/MoHai-TV-universal-${TAG}.apk")
+          if [ "${{ needs.prepare.outputs.build_android_tv_arm64 }}" = "true" ]; then
+            APKS+=("dist-android-tv-arm64/MoHai-TV-arm64-v8a-${TAG}.apk")
+          fi
+          if [ "${{ needs.prepare.outputs.build_android_tv_armv7 }}" = "true" ]; then
+            APKS+=("dist-android-tv-armv7/MoHai-TV-armeabi-v7a-${TAG}.apk")
+          fi
+          AAPT2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "aapt2" 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$AAPT2" ]; then
+            for tvapk in dist-android-tv-*/MoHai-TV-*.apk; do
+              [ -f "$tvapk" ] || continue
+              echo "--- aapt2 badging: $tvapk ---"
+              "$AAPT2" dump badging "$tvapk" | grep -E "package:|sdkVersion:|uses-feature|application-label|leanback" || true
+            done
           fi
 
           APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
@@ -369,12 +405,21 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Upload Android TV Universal APK Artifact
-        if: ${{ needs.prepare.outputs.build_android_tv == 'true' }}
+      - name: Upload Android TV arm64-v8a APK Artifact
+        if: ${{ needs.prepare.outputs.build_android_tv_arm64 == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: MoHaiYunJi-Android-tv
-          path: dist-android-tv/*.apk
+          name: MoHaiYunJi-Android-tv-arm64-v8a
+          path: dist-android-tv-arm64/*.apk
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload Android TV armeabi-v7a APK Artifact
+        if: ${{ needs.prepare.outputs.build_android_tv_armv7 == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoHaiYunJi-Android-tv-armeabi-v7a
+          path: dist-android-tv-armv7/*.apk
           compression-level: 0
           if-no-files-found: error
 
@@ -775,7 +820,8 @@ jobs:
             echo "- **现代主流手机（推荐）**：\`MoHai-arm64-v8a-${TAG}.apk\`"
             echo "- **老旧 32 位手机 / 机顶盒**：\`MoHai-armeabi-v7a-${TAG}.apk\`"
             echo "- **不确定架构通用包**：\`MoHai-universal-${TAG}.apk\`"
-            echo "- **智能电视 / 电视盒子专用（Android 5.0+ / 当贝 / Android TV 兼容版）**：\`MoHai-TV-universal-${TAG}.apk\`"
+            echo "- **智能电视 / 盒子专用 64 位（Android 6.0+，新款推荐）**：\`MoHai-TV-arm64-v8a-${TAG}.apk\`"
+            echo "- **智能电视 / 盒子专用 32 位（Android 6.0+，老旧盒子）**：\`MoHai-TV-armeabi-v7a-${TAG}.apk\`"
             echo ""
             echo "### 💻 桌面端选包说明"
             echo "- **Windows 安装程序（推荐）**：\`MoHai-x64-${TAG}.exe\`（或绿色免安装版 \`MoHai-x64-${TAG}.zip\`）"

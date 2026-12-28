@@ -5,11 +5,13 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
   void _attachNonEmbeddedObserversAndMini() {
     if (widget.embeddedMode) return;
     WidgetsBinding.instance.addObserver(this);
-    VideoPipManager.instance.isInSystemPip.addListener(_onSystemPipChanged);
-    VideoPipManager.instance.systemPipDismissedTick.addListener(_onSystemPipDismissed);
-    VideoPipManager.instance.isSystemPipSupported().then((supported) {
-      _mutateState(() => _systemPipSupported = supported);
-    });
+    if (TvEditionProfile.enableFloatingPip) {
+      VideoPipManager.instance.isInSystemPip.addListener(_onSystemPipChanged);
+      VideoPipManager.instance.systemPipDismissedTick.addListener(_onSystemPipDismissed);
+      VideoPipManager.instance.isSystemPipSupported().then((supported) {
+        _mutateState(() => _systemPipSupported = supported);
+      });
+    }
     if (!kIsWeb && Platform.isAndroid) {
       _PlayerPageState._windowChannel.invokeMethod<double>('getBrightness').then((val) {
         if (val != null && val >= 0.01) _mutateState(() => _brightness = val.clamp(0.01, 1.0));
@@ -20,7 +22,7 @@ extension _PlayerPipLifecyclePart on _PlayerPageState {
   }
 
   void _syncAutoPipPolicy() {
-    if (widget.embeddedMode || kIsWeb || !Platform.isAndroid) return;
+    if (widget.embeddedMode || kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip) return;
     unawaited(
       VideoPipManager.instance.syncAutoPipPolicy(
         embeddedMode: widget.embeddedMode,

@@ -5,6 +5,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import '../device/tv_edition_profile.dart';
 import '../database/app_database.dart';
 import '../history/history_display_formatter.dart';
 import '../history/history_episode_snapshot.dart';
@@ -329,7 +330,7 @@ class VideoPipManager extends ChangeNotifier {
 
   /// Android 系统级画中画是否可用
   Future<bool> isSystemPipSupported() async {
-    if (kIsWeb || !Platform.isAndroid) return false;
+    if (kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip) return false;
     ensureChannelInitialized();
     try {
       final res = await _pipChannel.invokeMethod<bool>('isSystemPipSupported');
@@ -341,7 +342,7 @@ class VideoPipManager extends ChangeNotifier {
 
   /// 触发 Android 原生系统画中画 (切出 App 仍可悬浮观看)
   Future<bool> enterSystemPip({int width = 16, int height = 9}) async {
-    if (kIsWeb || !Platform.isAndroid) return false;
+    if (kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip) return false;
     ensureChannelInitialized();
     try {
       final res = await _pipChannel.invokeMethod<bool>('enterSystemPip', {
@@ -356,7 +357,7 @@ class VideoPipManager extends ChangeNotifier {
 
   /// 设置在播放器页面按 Home 键离开 App 时是否自动进入 Android 系统画中画
   Future<void> setAutoPipOnLeave(bool enabled, {bool force = false}) async {
-    if (kIsWeb || !Platform.isAndroid) return;
+    if (kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip) return;
     ensureChannelInitialized();
     if (!force && _lastAutoPipEnabled == enabled) return;
     try {
@@ -412,7 +413,7 @@ class VideoPipManager extends ChangeNotifier {
     bool? canPrev,
     bool? canNext,
   }) async {
-    if (debugInvokeOverride == null && (kIsWeb || !Platform.isAndroid)) return;
+    if (debugInvokeOverride == null && (kIsWeb || !Platform.isAndroid || !TvEditionProfile.enableFloatingPip)) return;
     final cleanTitle = (title ?? session?.title ?? '').trim();
     final key = '$cleanTitle|$isPlaying|${canPrev ?? ''}|${canNext ?? ''}';
     if (_lastMetaKey == key) return;
