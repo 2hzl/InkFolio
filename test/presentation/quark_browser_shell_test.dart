@@ -2,6 +2,7 @@ import 'package:deepcloud_mobile/core/browser/browser_dsl_store.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_web_embed_controller.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:deepcloud_mobile/presentation/components/browser/quark_browser_shell.dart';
+import 'package:deepcloud_mobile/presentation/components/browser/quark_browser_start_page.dart';
 import 'package:deepcloud_mobile/presentation/dsl/deep_page_renderer.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_floating_toolbar.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_web_embed_widget.dart';
@@ -196,5 +197,54 @@ void main() {
     expect(find.text('+ 新建标签'), findsNothing);
     expect(find.text('旧缓存站点'), findsOneWidget);
     expect(find.textContaining('星期'), findsOneWidget);
+  });
+
+  testWidgets('QuarkBrowserShell isolates progress updates and pauses start-page clock when browsing', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    void Function(int progress)? fireProgress;
+    DslWebEmbedWidget.debugWebViewBuilder = (
+      ctx, {
+      required nodeId,
+      required initialUrl,
+      required uaMode,
+      required handle,
+      required emitUrlChange,
+      required emitTitleChange,
+      required emitProgress,
+      required emitNavigationChange,
+      required emitNewTab,
+      required emitError,
+    }) {
+      fireProgress = emitProgress;
+      return Center(child: Text('WEB:$initialUrl'));
+    };
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QuarkBrowserShell(
+            node: makeNode(),
+            props: {...makeProps(), 'url': 'https://example.org'},
+            onEmitEvent: (_, {event}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final startPage = tester.widget<QuarkBrowserStartPage>(
+      find.byType(QuarkBrowserStartPage, skipOffstage: false),
+    );
+    expect(startPage.active, isFalse);
+
+    fireProgress?.call(40);
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    fireProgress?.call(100);
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
   });
 }
