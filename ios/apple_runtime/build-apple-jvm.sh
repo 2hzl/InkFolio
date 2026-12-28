@@ -1,13 +1,13 @@
 #!/bin/bash
 # Adapted from jo32/tvbox-silicon scripts/build-apple-jvm.sh (GPL-3.0-only).
-# Phase 1: OpenJDK Mobile Zero interpreter targeting iOS 15.5 (no JIT, no Unicorn).
+# Phase 1: OpenJDK Mobile Zero interpreter targeting iOS 14.0+ (no JIT, no Unicorn).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 WORK="${APPLE_RUNTIME_WORK:-$ROOT/build/apple-runtime}"
 SOURCE="$WORK/openjdk-mobile"
 REVISION="c1ed06aaef34c8dccf71e236d1ffa20918a77cfb"
-IOS_MIN="${IOS_MIN_VERSION:-15.5}"
+IOS_MIN="${IOS_MIN_VERSION:-14.0}"
 TARGET="${1:-ios}"
 
 case "$TARGET" in
