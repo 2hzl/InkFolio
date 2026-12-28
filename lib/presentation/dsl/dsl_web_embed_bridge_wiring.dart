@@ -24,6 +24,31 @@ class DslWebEmbedBridgeWiring {
     ]);
   }
 
+  /// 轻量嗅探脚本集（仅注入 JS 流媒体 Hook，不加载重型 X5 桥接脚本）
+  static UnmodifiableListView<UserScript> buildSniffOnlyUserScripts() =>
+      UnmodifiableListView<UserScript>([
+        UserScript(
+          source: EmbeddedWebviewSniffHook.mediaSniffAndMuteHookJs,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      ]);
+
+  static void registerSniffOnlyHandler({
+    required InAppWebViewController controller,
+    required void Function(String url, String mediaType, Map<String, String> headers) onMediaDetected,
+  }) =>
+      EmbeddedWebviewContentResolver.registerUnifiedMediaSniffHandler(controller, onDetected: onMediaDetected);
+
+  static Future<void> injectSniffOnlyScript({
+    required InAppWebViewController controller,
+    required String currentUrl,
+  }) async {
+    if (isBlankPage(currentUrl)) return;
+    try {
+      await controller.evaluateJavascript(source: EmbeddedWebviewSniffHook.mediaSniffAndMuteHookJs);
+    } catch (_) {}
+  }
+
   /// Android 默认使用 Texture Layer Hybrid Composition，避免 `initExpensiveAndroidView` 滚动掉帧
   static bool shouldUseHybridComposition({bool? isAndroidOverride}) {
     final isAndroid = isAndroidOverride ?? Platform.isAndroid;
@@ -35,9 +60,11 @@ class DslWebEmbedBridgeWiring {
     required bool lightweight,
     required bool hasMediaListener,
     required bool hasAdBlockRules,
+    bool sniffOnlyNonBlocking = false,
     bool? isWindowsOverride,
   }) {
     if (isWindowsOverride ?? Platform.isWindows) return false;
+    if (lightweight && sniffOnlyNonBlocking) return hasAdBlockRules;
     return !lightweight || hasMediaListener || hasAdBlockRules;
   }
 

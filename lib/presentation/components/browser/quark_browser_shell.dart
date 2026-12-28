@@ -6,8 +6,10 @@ import '../../../core/kernel/contribution_models.dart';
 import '../../../domain/dsl/deep_page_models.dart';
 import '../../dsl/dsl_web_embed_bridge_wiring.dart';
 import '../../dsl/dsl_web_embed_widget.dart';
+import '../../dsl/dsl_web_media_launcher.dart';
 import '../../kernel/browser_slot_hosts.dart';
 import 'quark_browser_bars.dart';
+import 'quark_browser_media_sheet.dart';
 import 'quark_browser_models.dart';
 import 'quark_browser_overlays.dart';
 import 'quark_browser_start_page.dart';
@@ -175,9 +177,12 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
     _navigateActiveTab(norm.url!);
   }
 
+  bool get _sniffEnabled => widget.props['enableSniffing'] != false;
+
   void _navigateActiveTab(String url, {String title = ''}) {
     final tab = _activeTab;
     setState(() {
+      if (url != tab.url) tab.clearDetectedMedia();
       tab.url = url;
       if (title.isNotEmpty) tab.title = title;
       _showStart = false; _hasMountedWeb = true; _mountedWebUrl = url; _mountedWebUa = tab.ua;
@@ -351,21 +356,12 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
       children: [
         if (!isMobile)
           QuarkBrowserDesktopBar(
-            tab: tab,
-            addressController: _addrCtrl,
-            addressFocus: _addrFocus,
-            showStart: showingStart,
-            isBookmarked: _currentBookmarked,
-            tabCount: _tabs.length,
-            trailingSlot: slotButtons,
-            onBack: () => _cmd('goBack'),
-            onForward: () => _cmd('goForward'),
-            onReload: () => _cmd('reload'),
-            onHome: _goHome,
-            onSubmit: _submitInput,
-            onToggleBookmark: () => unawaited(_toggleBookmarkCurrent()),
-            onOpenTabSwitcher: _openTabSwitcher,
-            onMenuAction: _handleMenuAction,
+            tab: tab, addressController: _addrCtrl, addressFocus: _addrFocus, showStart: showingStart,
+            isBookmarked: _currentBookmarked, tabCount: _tabs.length, trailingSlot: slotButtons,
+            mediaCount: tab.detectedMediaList.length, onOpenMedia: () => unawaited(_openMediaSheet()),
+            onBack: () => _cmd('goBack'), onForward: () => _cmd('goForward'), onReload: () => _cmd('reload'),
+            onHome: _goHome, onSubmit: _submitInput, onToggleBookmark: () => unawaited(_toggleBookmarkCurrent()),
+            onOpenTabSwitcher: _openTabSwitcher, onMenuAction: _handleMenuAction,
           ),
         if (!showingStart) DslWebEmbedBridgeWiring.buildInlineProgressBar(_progressNotifier),
         Expanded(
@@ -381,15 +377,10 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
         ),
         if (isMobile)
           QuarkBrowserMobileBar(
-            tab: tab,
-            showStart: showingStart,
-            tabCount: _tabs.length,
-            trailingSlot: slotButtons,
-            onBack: () => _cmd('goBack'),
-            onForward: () => _cmd('goForward'),
-            onHome: _goHome,
-            onOpenTabSwitcher: _openTabSwitcher,
-            onMenuAction: _handleMenuAction,
+            tab: tab, showStart: showingStart, tabCount: _tabs.length, trailingSlot: slotButtons,
+            mediaCount: tab.detectedMediaList.length, onOpenMedia: () => unawaited(_openMediaSheet()),
+            onBack: () => _cmd('goBack'), onForward: () => _cmd('goForward'), onHome: _goHome,
+            onOpenTabSwitcher: _openTabSwitcher, onMenuAction: _handleMenuAction,
           ),
       ],
     );
@@ -398,19 +389,16 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
   Widget _buildSingleStableWebView() {
     final eventNode = DeepNodeDefinition(
       id: widget.node.id, type: widget.node.type, props: widget.node.props,
-      events: const {
-        'onUrlChange': [{'type': '_u'}],
-        'onTitleChange': [{'type': '_t'}],
-        'onProgress': [{'type': '_p'}],
-        'onNewTab': [{'type': '_n'}],
+      events: {
+        'onUrlChange': const [{'type': '_u'}], 'onTitleChange': const [{'type': '_t'}],
+        'onProgress': const [{'type': '_p'}], 'onNewTab': const [{'type': '_n'}],
+        if (_sniffEnabled) 'onMediaDetected': const [{'type': '_m'}],
       },
     );
     return DslWebEmbedWidget(
       key: ValueKey('quark_single_web_${widget.node.id}'),
-      node: eventNode,
-      lightweight: true,
-      showProgress: false,
-      isTabActive: !_showStart && !_activeTab.isStartPage,
+      node: eventNode, lightweight: true, enableMediaSniff: _sniffEnabled,
+      showProgress: false, isTabActive: !_showStart && !_activeTab.isStartPage,
       registry: widget.registry,
       props: {'url': _mountedWebUrl, 'ua': _mountedWebUa, 'allowNewTabs': true},
       onEmitEvent: (acts, {event}) {
@@ -420,25 +408,22 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
           final u = event['url']?.toString() ?? '';
           if (u.isNotEmpty) {
             final t = QuarkTabEntry(id: 'qtab-${_seq++}', url: u, ua: _mountedWebUa);
-            setState(() {
-              _tabs.add(t);
-              _activeTabId = t.id;
-              _showStart = false;
-              _mountedWebUrl = u;
-              _syncAddressBar();
-            });
+            setState(() { _tabs.add(t); _activeTabId = t.id; _showStart = false; _mountedWebUrl = u; _syncAddressBar(); });
           }
           return;
         }
         final tab = _activeTab;
-        if (kind == '_u') {
+        if (kind == '_m') {
+          final rawHdr = event['headers'];
+          final hdr = rawHdr is Map ? rawHdr.map((k, v) => MapEntry('$k', '$v')) : const <String, String>{};
+          if (tab.addDetectedMedia(url: '${event['url'] ?? ''}', mediaType: '${event['mediaType'] ?? 'video'}', headers: hdr)) setState(() {});
+          final outer = widget.node.events['onMediaDetected'];
+          if (outer != null && outer.isNotEmpty) widget.onEmitEvent(outer, event: event);
+        } else if (kind == '_u') {
           final u = event['url']?.toString() ?? '';
           if (u.isNotEmpty && u != tab.url && !tab.isStartPage) {
-            setState(() {
-              tab.url = u;
-              _mountedWebUrl = u;
-              _syncAddressBar();
-            });
+            if (u.split('#').first != tab.url.split('#').first) tab.clearDetectedMedia();
+            setState(() { tab.url = u; _mountedWebUrl = u; _syncAddressBar(); });
             _scheduleAppendHistory(u, tab.displayTitle);
           }
         } else if (kind == '_t') {
@@ -446,15 +431,18 @@ class _QuarkBrowserShellState extends State<QuarkBrowserShell> {
           if (title.isNotEmpty) setState(() => tab.title = title);
         } else if (kind == '_p') {
           final p = event['progress'];
-          if (p is num) {
-            tab.progress = p.toInt();
-            tab.loading = event['loading'] == true;
-            _progressNotifier.value = (loading: tab.loading, progress: tab.progress);
-          }
+          if (p is num) { tab.progress = p.toInt(); tab.loading = event['loading'] == true; _progressNotifier.value = (loading: tab.loading, progress: tab.progress); }
         }
       },
     );
   }
+
+  Future<void> _openMediaSheet() => showQuarkDetectedMediaSheet(
+        context,
+        items: List<QuarkDetectedMedia>.unmodifiable(_activeTab.detectedMediaList),
+        onPlay: (m) => unawaited(DslWebMediaLauncher.openDetectedMedia(context, url: m.url, headers: m.headers, title: _activeTab.displayTitle)),
+        onClear: () => setState(() => _activeTab.clearDetectedMedia()),
+      );
 
   Future<void> _openBookmarksSheet() async {
     await _refreshStore();
