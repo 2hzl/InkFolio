@@ -287,7 +287,8 @@ jobs:
             exit 1
           fi
           echo "Selected NodeMobile.framework: ${NODE_FW}"
-          nm -gU "${NODE_FW}/NodeMobile" | grep -q 'node_start' || { echo "::error::NodeMobile.framework 缺少 node_start 导出符号"; exit 1; }
+          nm -gU "${NODE_FW}/NodeMobile" > "${RUNNER_TEMP}/node_syms.txt"
+          grep -q 'node_start' "${RUNNER_TEMP}/node_syms.txt" || { echo "::error::NodeMobile.framework 缺少 node_start 导出符号"; exit 1; }
           echo "IOS_NODE_ENABLED=true" >> "$GITHUB_ENV"
           echo "NODE_FW=${NODE_FW}" >> "$GITHUB_ENV"
 
@@ -315,7 +316,8 @@ jobs:
             cp -r ios/Frameworks/AppleRuntime/Resources/* "${APP_DST}/"
             test -f "${APP_DST}/lib/lib/modules" || { echo "::error::缺少 Zero JVM Resources/lib/lib/modules"; exit 1; }
             test -f "${APP_DST}/JavaHost/apple-bootstrap.jar" || { echo "::error::缺少 JavaHost/apple-bootstrap.jar"; exit 1; }
-            nm -gU "${APP_DST}/Runner" | grep -q 'TVAppleRuntimeRequest' || { echo "::error::TVAppleRuntimeRequest 符号未保留（-force_load 失效）"; exit 1; }
+            nm -gU "${APP_DST}/Runner" > "${RUNNER_TEMP}/runner_syms.txt"
+            grep -q 'TVAppleRuntimeRequest' "${RUNNER_TEMP}/runner_syms.txt" || { echo "::error::TVAppleRuntimeRequest 符号未保留（-force_load 失效）"; exit 1; }
             echo "Verified Apple Zero JVM resources & exported symbol TVAppleRuntimeRequest"
             INJECTED=$((INJECTED + 1))
           fi

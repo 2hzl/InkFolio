@@ -11,8 +11,8 @@ IOS_MIN="${IOS_MIN_VERSION:-14.0}"
 TARGET="${1:-ios}"
 
 case "$TARGET" in
-  ios) SDK=iphoneos; CONF=ios-aarch64-zero-release; MINIMUM="-miphoneos-version-min=${IOS_MIN}" ;;
-  ios-simulator) SDK=iphonesimulator; CONF=ios-aarch64-zero-simulator; MINIMUM="-mios-simulator-version-min=${IOS_MIN}" ;;
+  ios) SDK=iphoneos; CONF=ios-aarch64-zero-release; MINIMUM="-arch arm64 -miphoneos-version-min=${IOS_MIN}" ;;
+  ios-simulator) SDK=iphonesimulator; CONF=ios-aarch64-zero-simulator; MINIMUM="-arch arm64 -mios-simulator-version-min=${IOS_MIN}" ;;
   *) echo "Usage: $0 [ios|ios-simulator]" >&2; exit 2 ;;
 esac
 
@@ -72,7 +72,8 @@ sh configure --with-conf-name="$CONF" --disable-warnings-as-errors \
   --openjdk-target=aarch64-macos-ios --with-jvm-variants=zero --with-boot-jdk="$BOOT" \
   --with-libffi-include="$FFI/include" --with-libffi-lib="$FFI/lib" \
   --with-cups-include="$SUPPORT/cups-2.3.6" --with-sysroot="$SYSROOT" \
-  --with-extra-cflags="$MINIMUM" --with-extra-cxxflags="$MINIMUM" --with-extra-ldflags="$MINIMUM"
+  --with-extra-cflags="$MINIMUM" --with-extra-cxxflags="$MINIMUM" --with-extra-ldflags="$MINIMUM" \
+  || { echo "--- configure failed: tail config.log ---" >&2; tail -n 120 config.log >&2 || true; exit 1; }
 
 make CONF="$CONF" JOBS="${JOBS:-4}" hotspot-static-libs java.base-static-libs java.management-static-libs
 make CONF="$CONF" JOBS="${JOBS:-4}" java.management-java java.logging-java java.naming-java \
