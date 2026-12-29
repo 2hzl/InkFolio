@@ -49,6 +49,7 @@ class MarketRuleItem {
   final List<String> replaces;
   final bool removeReplaced;
   final bool capabilityBase;
+  final Map<String, dynamic> compatibility;
   final String recommendTier;
   final int sortOrder;
   final List<MarketRuleVersion> versions;
@@ -75,6 +76,7 @@ class MarketRuleItem {
     this.replaces = const [],
     this.removeReplaced = false,
     this.capabilityBase = false,
+    this.compatibility = const {},
     this.recommendTier = 'standard',
     this.sortOrder = 500,
     this.versions = const [],
@@ -107,6 +109,7 @@ class MarketRuleItem {
         replaces: replaces,
         removeReplaced: removeReplaced,
         capabilityBase: capabilityBase,
+        compatibility: compatibility,
         recommendTier: recommendTier,
         sortOrder: sortOrder,
         versions: versions,
@@ -204,6 +207,7 @@ class MarketRuleItem {
       replaces: _parseReplaces(json['replaces']),
       removeReplaced: json['removeReplaced'] == true,
       capabilityBase: json['capabilityBase'] == true || rawCat.trim().toLowerCase() == 'capability',
+      compatibility: json['compatibility'] is Map ? Map<String, dynamic>.from(json['compatibility'] as Map) : const {},
       recommendTier: (rawTier == 'core' || rawTier == 'recommended') ? rawTier : 'standard',
       sortOrder: sortRaw is num ? sortRaw.toInt() : (int.tryParse('$sortRaw') ?? 500),
       versions: _parseVersions(json['versions']),
