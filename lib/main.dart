@@ -24,6 +24,7 @@ import 'core/config/community_support_links.dart';
 import 'core/config/sponsor_config_service.dart';
 import 'core/engine/bridge/engine_filesystem_bridge.dart';
 import 'core/logging/error_log_service.dart';
+import 'core/market/os_file_open_coordinator.dart';
 import 'core/network/http_client.dart';
 import 'core/network/hybrid_cookie_bridge.dart';
 import 'core/sync/lan_sync_service.dart';
@@ -239,7 +240,10 @@ void _initServicesAsync() async {
       await NativeAgentBridge.instance.notifyDartReady(navigatorKey: rootNavigatorKey);
       if (TvEditionProfile.enableDynamicShortcuts) NativeAgentBridge.instance.syncDynamicShortcuts();
     } catch (e) { debugPrint('AgentServerLifecycle init ignored: $e'); }
-  } else { unawaited(AppCommandBus.instance.markSystemReady()); }
+  } else {
+    unawaited(AppCommandBus.instance.markSystemReady());
+    OsFileOpenCoordinator.instance.markUiReady(rootNavigatorKey);
+  }
 
   // 2. 先初始化云端通行证与安全凭据，确保 SyncManager 启动时即可识别已登录态并自动拉取云端 WebDAV
   try {
