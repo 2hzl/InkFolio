@@ -169,7 +169,11 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay>
       _posSub = session.player.stream.position.listen((pos) {
         if (!mounted) return;
         if (GlobalVideoPipSessionHelper.guardPosition(_restoreGuard, session, pos, currentUiPos: _position, duration: _duration)) return;
-        setState(() => _position = pos);
+        if (_showControls) {
+          setState(() => _position = pos);
+        } else {
+          _position = pos;
+        }
         if ((pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0 && session.detailUrl != null) {
           lastSavedSec = pos.inSeconds;
           GlobalVideoPipSessionHelper.recordSnapshotHistory(session, pos, _duration);
